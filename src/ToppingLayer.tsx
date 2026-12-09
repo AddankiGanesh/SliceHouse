@@ -73,7 +73,7 @@ const layouts = new Map(
   (Object.keys(profiles) as Ingredient[]).map((id) => [id, layOutIngredient(id, profiles[id])]),
 )
 
-export default function ToppingLayer({ topping, reduced }: { topping: SolidTopping; reduced: boolean | null }) {
+export default function ToppingLayer({ topping, reduced, portion = 0 }: { topping: SolidTopping; reduced: boolean | null; portion?: number }) {
   const profile = profiles[topping.id]
   const pieces = layouts.get(topping.id) ?? []
   const scattered = profile.motion === 'scatter'
@@ -83,7 +83,7 @@ export default function ToppingLayer({ topping, reduced }: { topping: SolidToppi
     style={{ zIndex: profile.depth }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .15 }}>
     {pieces.map((piece, index) => <motion.img className="topping-piece" key={index} alt=""
       src={toppingPhoto(topping.id, index % 3 !== 1)}
-      style={{ left: piece.x + '%', top: piece.y + '%', width: piece.width + '%' }}
+      style={{ left: (portion ? 100 - piece.x : piece.x) + '%', top: (portion ? 100 - piece.y : piece.y) + '%', width: piece.width + '%' }}
       initial={reduced ? false : { opacity: 0, scale: 1.19, x: piece.drift, y: -piece.drop, rotate: piece.rotation + (scattered ? 65 : 18) }}
       animate={{ opacity: 1, scale: 1, x: 0, y: 0, rotate: piece.rotation }}
       transition={{ duration: reduced ? 0 : duration, delay: reduced ? 0 : index / pieces.length * (scattered ? .42 : .31), ease: [0.22, 0.72, 0.36, 1] }}/>)}

@@ -50,7 +50,7 @@ h1 em { font-style: normal; color: var(--red); }
 .hero-figure { position: relative; isolation: isolate; display: grid; place-items: center; }
 .hero-ring { pointer-events: none; width: 96%; aspect-ratio: 1; border-radius: 50%; border: 1px dashed #c85b3b54; position: absolute; top: 45%; left: 49%; translate: -50% -50%; z-index: -1; }
 .ring-two { width: 104%; opacity: .62; }
-.hero-pie { position: relative; width: min(100%, 600px); aspect-ratio: 1; filter: drop-shadow(0 23px 21px #7b351945); }
+.hero-pie { position: relative; width: min(100%, 600px); aspect-ratio: 1; }
 .hero-pie img { position: absolute; inset: 0; height: 100%; object-fit: contain; user-select: none; pointer-events: none; }
 .cheese-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .hero-caption { color: #714b37; font-size: .74rem; letter-spacing: .16em; font-weight: 850; margin-top: 10px; }
@@ -93,9 +93,29 @@ h1 em { font-style: normal; color: var(--red); }
 .preview-bottom { color: var(--muted); font-size: .9rem; font-weight: 750; }
 .preview-bottom button, .text-button { min-height: 44px; background: transparent; color: var(--dark-red); border: 0; padding: 0 .25rem; font-weight: 800; }
 .build-pie { position: relative; isolation: isolate; width: min(100%, 425px); margin-inline: auto; aspect-ratio: 1; }
-.pizza-base { height: 100%; object-fit: contain; filter: drop-shadow(0 14px 11px #905d3938); }
+.pizza-base { height: 100%; object-fit: contain; clip-path: circle(49% at 50% 50%); filter: drop-shadow(0 14px 11px #905d3938); }
 .melted-cheese { position: absolute; inset: 0; margin: auto; width: 84%; height: 84%; object-fit: contain; pointer-events: none; }
+.melted-cheese.extra-cheese { filter: brightness(1.12) saturate(1.18); }
 .topping-layer { position: absolute; inset: 0; pointer-events: none; }
+.hero-topping { position: absolute; inset: 0; pointer-events: none; will-change: transform; }
+.hero-pie .topping-piece { position: absolute; inset: auto; width: auto; height: auto; object-fit: contain; }
+.hero-pie .topping-piece { filter: none; }
+.size-select { border: 0; padding: 0; margin: 18px 0 0; }
+.size-select legend { font-weight: 800; margin-bottom: 10px; }
+.size-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.size-grid button { min-height: 54px; border: 1px solid var(--line); background: #fffdf9; border-radius: 10px; color: var(--ink); }
+.size-grid button[aria-pressed=true] { border-color: var(--red); background: #fff0e9; }
+.size-grid strong, .size-grid small { display: block; font-size: .8rem; }
+.crust-select { border: 0; padding: 0; margin: 18px 0 0; }
+.crust-select legend { font-weight: 800; margin-bottom: 10px; }
+.crust-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.crust-grid button { min-width: 0; border: 1px solid var(--line); background: #fffdf9; border-radius: 10px; padding: 8px 3px; color: var(--ink); }
+.crust-grid button[aria-pressed=true] { border-color: var(--red); background: #fff0e9; }
+.crust-grid img { width: 64px; height: 64px; object-fit: contain; margin: auto; }
+.crust-grid strong, .crust-grid small { display: block; font-size: .76rem; }
+.topping-quantity { display: flex; align-items: center; margin-left: auto; flex-shrink: 0; }
+.topping-quantity button { width: 34px; height: 44px; border: 0; background: transparent; color: var(--dark-red); font-size: 1.25rem; display: grid; place-items: center; }
+.topping-quantity span { min-width: 14px; text-align: center; font-weight: 800; }
 .topping-piece { position: absolute; translate: -50% -50%; height: auto; object-fit: contain; filter: drop-shadow(0 1px 1px #6b301361); }
 .included-sauce { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .55rem; min-height: 44px; margin-top: 14px; padding: .5rem .65rem; border: 1px solid #f1d7ce; border-radius: 9px; background: #fff6f0; color: var(--dark-red); font-size: .88rem; }
 .included-sauce span { display: inline-flex; align-items: center; gap: .5rem; font-weight: 750; }
