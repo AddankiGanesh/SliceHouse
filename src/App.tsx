@@ -1,0 +1,293 @@
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from 'motion/react'
+import { asset, basePrice, menu, money, taxRate, toppingPhoto, toppings } from './menu'
+import type { Dietary, Pizza, Topping } from './menu'
+import ToppingLayer from './ToppingLayer'
+import './App.css'
+
+type Line = { id: string; name: string; price: number; qty: number; description?: string; image: string }
+type Address = { name: string; phone: string; street: string; city: string; pin: string }
+const emptyAddress: Address = { name: '', phone: '', street: '', city: '', pin: '' }
+const demoAddress: Address = { name: 'Demo Customer', phone: '9000000000', street: '10 Sample Lane', city: 'Hyderabad', pin: '500001' }
+const storageKey = 'slice-house-cart-v1'
+const CheesePull = lazy(() => import('./CheesePull'))
+
+function savedCart(): Line[] {
+  try {
+    const items: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
+    if (!Array.isArray(items)) return []
+    return items.filter((item) =>
+      item && typeof item.id === 'string' && typeof item.name === 'string' &&
+      typeof item.image === 'string' && /^[a-z0-9-]+$/.test(item.image) &&
+      Number.isInteger(item.qty) && item.qty > 0 && item.qty <= 99 &&
+      Number.isFinite(item.price) && item.price >= 0)
+  } catch { return [] }
+}
+
+function Icon({ name, size = 24 }: { name: string; size?: number }) {
+  const paths: Record<string, ReactNode> = {
+    bag: <><path d="M5 8h14l1.5 13H3.5L5 8Z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></>,
+    pizza: <><path d="M3 7a17 17 0 0 1 18 0l-9 14L3 7Z"/><path d="M5.2 10a12.5 12.5 0 0 1 13.6 0"/><circle cx="12" cy="12.5" r=".9"/><circle cx="10.6" cy="16" r=".6"/></>,
+    plus: <path d="M12 5v14M5 12h14"/>,
+    minus: <path d="M5 12h14"/>,
+    close: <path d="m6 6 12 12M18 6 6 18"/>,
+    leaf: <><path d="M20 4c0 12-5 15-11 14-3.7-.6-5-4.6-2.5-7.5C9 7.6 12.5 8 20 4Z"/><path d="M4 20c3.5-4 6-6 11-8"/></>,
+    check: <path d="m5 12 4 4L19 6"/>,
+  }
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>
+}
+
+function Brand() {
+  return <a className="brand" href="#top" aria-label="Slice House home"><span className="brand-icon"><Icon name="pizza" size={22}/></span><span>SLICE<span className="brand-end">HOUSE</span></span></a>
+}
+
+function Hero() {
+  const section = useRef<HTMLElement>(null)
+  const reduced = useReducedMotion()
+  const { scrollYProgress } = useScroll({ target: section, offset: ['start start', 'end start'] })
+  const stretch = useTransform(scrollYProgress, [0, .22], [0, 1])
+  const figureY = useTransform(stretch, [0, 1], [0, 70])
+  const heroPhoto = asset('cheese-pull-hero')
+  return <section className="hero" id="top" ref={section}>
+    <div className="wrap hero-grid">
+      <motion.div className="hero-copy" initial={reduced ? false : { opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .55 }}>
+        <div className="eyebrow"><span/> THE PIZZA BAR</div>
+        <h1>GOOD PIZZA.<br/><em>YOUR WAY.</em></h1>
+        <p>From the classics to your own creation. Pick a pizza, pile on the toppings, and make it yours.</p>
+        <div className="hero-actions">
+          <a className="button primary" href="#menu">Explore the menu</a>
+          <a className="button secondary" href="#builder">Build your pizza</a>
+        </div>
+        <a className="scroll-link" href="#menu">Scroll to see the cheese pull</a>
+      </motion.div>
+      <motion.div className="hero-figure" style={reduced ? {} : { y: figureY }} role="img" aria-label="Wood-fired pepperoni pizza with a slice pulling away as you scroll">
+        <span className="hero-ring ring-one"/><span className="hero-ring ring-two"/>
+        <div className="hero-pie">
+          {reduced ? <img src={heroPhoto} alt="" fetchPriority="high"/> :
+            <Suspense fallback={<img src={heroPhoto} alt="" fetchPriority="high"/>}>
+              <CheesePull image={heroPhoto} progress={stretch}/>
+            </Suspense>}
+        </div>
+        <p className="hero-caption">THE DOUBLE PEPPERONI</p>
+      </motion.div>
+    </div>
+  </section>
+}
+
+function DietMark({ diet }: { diet: Dietary }) {
+  return <span className={'diet-mark ' + diet} title={diet === 'veg' ? 'Vegetarian' : 'Non-vegetarian'} aria-label={diet === 'veg' ? 'Vegetarian' : 'Non-vegetarian'} role="img"><i/></span>
+}
+
+function Quantity({ qty, name, onChange }: { qty: number; name: string; onChange: (delta: number) => void }) {
+  return <div className="quantity">
+    <button type="button" aria-label={'Remove one ' + name} onClick={() => onChange(-1)}><Icon name="minus" size={16}/></button>
+    <span aria-label={qty + ' in cart'}>{qty}</span>
+    <button type="button" disabled={qty >= 99} aria-label={'Add one ' + name} onClick={() => onChange(1)}><Icon name="plus" size={16}/></button>
+  </div>
+}
+
+function Menu({ items, change }: { items: Line[]; change: (line: Line, delta: number) => void }) {
+  const [filter, setFilter] = useState<'all' | Dietary>('all')
+  const reduced = useReducedMotion()
+  const displayed = menu.filter((pizza) => filter === 'all' || pizza.dietary === filter)
+  return <section className="menu-section section" id="menu">
+    <div className="wrap">
+      <div className="section-heading menu-heading">
+        <div><div className="eyebrow"><span/> THE MENU</div><h2>Meet the pies.</h2><p>Seven house favorites, all on a 10-inch crust.</p></div>
+        <div className="filter" aria-label="Filter menu">
+          {([['all', 'All pizzas'], ['veg', 'Veg'], ['meat', 'Non-veg']] as const).map(([key, label]) =>
+            <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
+        </div>
+      </div>
+      <div className="menu-grid">
+        {displayed.map((pizza: Pizza) => {
+          const qty = items.find((item) => item.id === pizza.id)?.qty ?? 0
+          const line = { id: pizza.id, name: pizza.name, price: pizza.price, qty: 1, image: pizza.id }
+          return <motion.article className="pizza-card" key={pizza.id} initial={reduced ? false : { opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: .2 }} transition={{ duration: .32 }}>
+            <div className={'pizza-photo ' + pizza.tint}><DietMark diet={pizza.dietary}/><img src={asset(pizza.id)} alt="" loading="lazy"/></div>
+            <div className="pizza-card-body">
+              <h3>{pizza.name}</h3><p>{pizza.detail}</p>
+              <div className="card-bottom"><strong>{money(pizza.price)}</strong>
+                {qty ? <Quantity qty={qty} name={pizza.name} onChange={(delta) => change(line, delta)}/> :
+                  <button className="add-button" onClick={() => change(line, 1)} aria-label={'Add ' + pizza.name + ' to cart'}>Add <Icon name="plus" size={17}/></button>}
+              </div>
+            </div>
+          </motion.article>
+        })}
+      </div>
+    </div>
+  </section>
+}
+
+function Builder({ add }: { add: (line: Line, delta: number) => void }) {
+  const [filter, setFilter] = useState<Dietary>('veg')
+  const [selected, setSelected] = useState<Topping[]>([])
+  const reduced = useReducedMotion()
+  const shown = toppings.filter((topping) => filter === 'meat' || topping.dietary === 'veg')
+  const price = basePrice + selected.reduce((total, topping) => total + topping.price, 0)
+  const mozzarella = selected.some((topping) => topping.id === 'mozzarella')
+  const cheddar = selected.some((topping) => topping.id === 'cheddar')
+  const choose = (topping: Topping) => setSelected((current) =>
+    current.includes(topping) ? current.filter((item) => item !== topping) : [...current, topping])
+  const addPizza = () => {
+    add({
+      id: 'custom:' + selected.map((topping) => topping.id).sort().join(','),
+      name: 'Build Your Own Pizza', price, qty: 1, image: mozzarella ? 'cheese-pizza' : cheddar ? 'cheddar-pizza' : 'sauced-pizza',
+      description: selected.map((topping) => topping.name).join(', '),
+    }, 1)
+  }
+  return <section className="builder-section section" id="builder">
+    <div className="wrap">
+      <div className="section-heading"><div className="eyebrow"><span/> THE CUSTOMIZER</div><h2>Build your own.</h2><p>Pick your toppings to see how your pizza will look fresh from the oven.</p></div>
+      <div className="builder-grid">
+        <div className="builder-preview">
+          <div className="preview-top"><span>YOUR PIZZA</span><span>10″ BASE</span></div>
+          <div className="build-pie" role="img" aria-label={['Pizza with tomato sauce', ...selected.map((topping) => topping.name)].join(', ')}>
+            <img className="pizza-base" src={asset('sauced-pizza')} alt="" loading="lazy"/>
+            <AnimatePresence>
+              {mozzarella && <motion.img key="melted-cheese" className="melted-cheese"
+                src={asset('melted-cheese')} alt="" initial={reduced ? false : { opacity: 0, scale: .94 }}
+                animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .38 }}/>}
+              {cheddar && <motion.img key="melted-cheddar" className="melted-cheese cheddar"
+                src={asset('melted-cheddar')} alt="" initial={reduced ? false : { opacity: 0, scale: .94 }}
+                animate={{ opacity: mozzarella ? .42 : 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .38 }}/>}
+              {selected.map((topping) => topping.id === 'mozzarella' || topping.id === 'cheddar' ? null :
+                <ToppingLayer key={topping.id} topping={topping} reduced={reduced}/>)}
+            </AnimatePresence>
+          </div>
+          <div className="preview-bottom"><span aria-live="polite">{selected.length} {selected.length === 1 ? 'topping' : 'toppings'} added</span><button onClick={() => setSelected([])} disabled={!selected.length}>Reset pizza</button></div>
+        </div>
+        <div className="builder-options">
+          <div className="builder-header"><h3>Pick your toppings</h3><div className="filter" aria-label="Filter toppings">
+            <button aria-pressed={filter === 'veg'} onClick={() => setFilter('veg')}>Veg</button>
+            <button aria-pressed={filter === 'meat'} onClick={() => setFilter('meat')}>Non-veg</button>
+          </div></div>
+          <div className="included-sauce"><span><Icon name="check" size={17}/> Tomato sauce</span><strong>Included</strong></div>
+          <div className="topping-grid">
+            {shown.map((topping) => <button className="topping" key={topping.id} aria-pressed={selected.includes(topping)} onClick={() => choose(topping)}>
+              <img src={topping.id === 'mozzarella' ? asset('melted-cheese') : topping.id === 'cheddar' ? asset('melted-cheddar') : toppingPhoto(topping.id, false)}
+                alt="" loading="lazy"/>
+              <span className="topping-text"><strong>{topping.name}</strong><small>+{money(topping.price)}</small></span>
+              <span className="topping-check"><Icon name={selected.includes(topping) ? 'check' : 'plus'} size={16}/></span>
+            </button>)}
+          </div>
+          <div className="builder-total"><div><small>Pizza total</small><strong aria-live="polite">{money(price)}</strong></div><button className="button primary" onClick={addPizza}><Icon name="bag" size={19}/> Add custom pizza</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+}
+
+function Cart({ items, onClose, change, clear }: { items: Line[]; onClose: () => void; change: (line: Line, delta: number) => void; clear: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [step, setStep] = useState<'cart' | 'checkout' | 'success'>('cart')
+  const [address, setAddress] = useState<Address>(emptyAddress)
+  const [addressChoice, setAddressChoice] = useState('manual')
+  const [payment, setPayment] = useState('delivery')
+  const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0)
+  const tax = Math.round(subtotal * taxRate * 100) / 100
+  const total = subtotal + tax
+
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    const original = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { element?.close(); document.body.style.overflow = original }
+  }, [])
+
+  function placeOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!items.length) return
+    clear()
+    setStep('success')
+  }
+
+  return <dialog className="cart-dialog" ref={dialog} aria-labelledby="cart-title" onCancel={(event) => { event.preventDefault(); onClose() }} onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="drawer">
+      <div className="drawer-head"><h2 id="cart-title">{step === 'cart' ? 'Your cart' : step === 'checkout' ? 'Checkout' : 'Order confirmed'}</h2><button className="icon-button" onClick={onClose} aria-label="Close cart"><Icon name="close"/></button></div>
+      {step === 'cart' && (items.length ? <>
+        <ul className="cart-list">{items.map((item) => <li key={item.id} className="cart-line">
+          <img src={asset(item.image === 'dough' ? 'sauced-pizza' : item.image)} alt=""/>
+          <div><strong>{item.name}</strong>{item.id.startsWith('custom:') && <small>Tomato sauce included</small>}
+            {item.description && item.description !== 'Plain 10-inch crust' && <small>{item.description}</small>}
+            <Quantity qty={item.qty} name={item.name} onChange={(delta) => change(item, delta)}/></div>
+          <strong>{money(item.price * item.qty)}</strong>
+        </li>)}</ul>
+        <div className="drawer-footer"><Totals subtotal={subtotal} tax={tax} total={total}/><button className="button primary wide" onClick={() => setStep('checkout')}>Continue to checkout</button></div>
+      </> : <div className="empty-cart"><Icon name="bag" size={42}/><p>Your cart is empty.</p><a href="#menu" className="button primary" onClick={onClose}>Browse pizzas</a></div>)}
+      {step === 'checkout' && <form className="checkout" onSubmit={placeOrder}>
+        <button type="button" className="text-button" onClick={() => setStep('cart')}>Back to cart</button>
+        <p className="demo-note">Demo checkout. No payment will be collected.</p>
+        <label className="address-choice">Address option
+          <select value={addressChoice} onChange={(event) => {
+            const choice = event.target.value
+            setAddressChoice(choice)
+            setAddress(choice === 'demo' ? demoAddress : emptyAddress)
+          }}>
+            <option value="manual">Enter a delivery address</option>
+            <option value="demo">Use sample address</option>
+          </select>
+        </label>
+        <fieldset><legend>Delivery address</legend>
+          {([
+            ['name', 'Full name', 'name', 'text'],
+            ['phone', 'Phone number', 'tel', 'tel'],
+            ['street', 'Street address', 'street-address', 'text'],
+            ['city', 'City', 'address-level2', 'text'],
+            ['pin', 'PIN code', 'postal-code', 'text'],
+          ] as const).map(([field, label, autocomplete, type]) => <label key={field}>{label}
+            <input required type={type} autoComplete={autocomplete} inputMode={field === 'pin' ? 'numeric' : undefined}
+              pattern={field === 'pin' ? '[0-9]{6}' : undefined} value={address[field]}
+              onChange={(event) => {
+                setAddressChoice('manual')
+                setAddress({ ...address, [field]: event.target.value })
+              }}/>
+          </label>)}
+        </fieldset>
+        <label className="payment-label">Payment method<select value={payment} onChange={(event) => setPayment(event.target.value)}><option value="delivery">Pay on delivery</option><option value="demo">Simulated online payment</option></select></label>
+        <Totals subtotal={subtotal} tax={tax} total={total}/>
+        <button className="button primary wide" type="submit">{payment === 'demo' ? 'Simulate payment & place order' : 'Place demo order'}</button>
+      </form>}
+      {step === 'success' && <div className="empty-cart"><div className="success-icon"><Icon name="check" size={36}/></div><p>Thanks, {address.name.trim()}!</p><small>Your demo order has been placed.</small><a className="button primary" href="#menu" onClick={onClose}>Back to menu</a></div>}
+    </div>
+  </dialog>
+}
+
+function Totals({ subtotal, tax, total }: { subtotal: number; tax: number; total: number }) {
+  return <dl className="totals"><div><dt>Subtotal</dt><dd>{money(subtotal)}</dd></div><div><dt>Tax ({taxRate * 100}%)</dt><dd>{money(tax)}</dd></div><div className="grand-total"><dt>Total</dt><dd>{money(total)}</dd></div></dl>
+}
+
+export default function App() {
+  const [items, setItems] = useState<Line[]>(savedCart)
+  const [cartOpen, setCartOpen] = useState(false)
+  const count = items.reduce((sum, item) => sum + item.qty, 0)
+  const countLabel = count + (count === 1 ? ' item' : ' items')
+  const reduced = useReducedMotion()
+
+  useEffect(() => {
+    try { localStorage.setItem(storageKey, JSON.stringify(items)) } catch { /* Storage is optional. */ }
+  }, [items])
+
+  function change(line: Line, delta: number) {
+    setItems((current) => {
+      const existing = current.find((item) => item.id === line.id)
+      if (!existing) return delta > 0 ? [...current, { ...line, qty: 1 }] : current
+      const qty = Math.min(existing.qty + delta, 99)
+      return qty > 0 ? current.map((item) => item.id === line.id ? { ...item, qty } : item) :
+        current.filter((item) => item.id !== line.id)
+    })
+  }
+
+  return <>
+    <a href="#main" className="skip-link">Skip to content</a>
+    <header className="header"><div className="wrap header-inner">
+      <Brand/><nav aria-label="Main navigation"><a href="#menu">Menu</a><a href="#builder">Build your own</a></nav>
+      <button className="cart-trigger" aria-label={'Open cart, ' + countLabel} onClick={() => setCartOpen(true)}><Icon name="bag" size={21}/><span>Cart</span><motion.span key={count} className="cart-count" initial={reduced ? false : { scale: .68 }} animate={{ scale: 1 }} aria-live="polite">{count}</motion.span></button>
+    </div></header>
+    <main id="main"><Hero/><Menu items={items} change={change}/><Builder add={change}/></main>
+    <footer className="footer"><div className="wrap footer-inner"><Brand/><p>Built fresh, slice by slice.</p><a href="#top">Back to top</a></div></footer>
+    {cartOpen && <Cart items={items} onClose={() => setCartOpen(false)} change={change} clear={() => setItems([])}/>}
+  </>
+}
