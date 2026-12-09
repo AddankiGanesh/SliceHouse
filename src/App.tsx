@@ -177,10 +177,10 @@ function Builder({ add }: { add: (line: Line, delta: number) => void }) {
             <AnimatePresence>
               {mozzarella && <motion.img key="melted-cheese" className={'melted-cheese' + (extraMozzarella ? ' extra-cheese' : '')}
                 src={asset('melted-cheese')} alt="" initial={reduced ? false : { opacity: 0, scale: .94 }}
-                animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .38 }}/>}
+                animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .45, ease: 'easeOut' }}/>}
               {cheddar && <motion.img key="melted-cheddar" className={'melted-cheese cheddar' + (extraCheddar ? ' extra-cheese' : '')}
                 src={asset('melted-cheddar')} alt="" initial={reduced ? false : { opacity: 0, scale: .94 }}
-                animate={{ opacity: mozzarella ? .42 : 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .38 }}/>}
+                animate={{ opacity: mozzarella ? .42 : 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .45, ease: 'easeOut' }}/>}
               {selected.map((topping, index) => topping.id === 'mozzarella' || topping.id === 'cheddar' ? null :
                 <ToppingLayer key={topping.id + '-' + selected.slice(0, index).filter((item) => item.id === topping.id).length} topping={topping} reduced={reduced} portion={selected.slice(0, index).filter((item) => item.id === topping.id).length}/>)}
             </AnimatePresence>

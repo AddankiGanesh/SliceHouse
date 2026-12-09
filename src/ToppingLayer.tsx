@@ -1,4 +1,6 @@
 import { motion } from 'motion/react'
+import { useEffect, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { toppingPhoto } from './menu'
 import type { SolidTopping } from './menu'
 
@@ -73,19 +75,47 @@ const layouts = new Map(
   (Object.keys(profiles) as Ingredient[]).map((id) => [id, layOutIngredient(id, profiles[id])]),
 )
 
+const decodedPhotos = new Map<string, Promise<void>>()
+
+function preparePhoto(src: string) {
+  const cached = decodedPhotos.get(src)
+  if (cached) return cached
+  const photo = new Image()
+  photo.src = src
+  const ready = photo.decode().catch(() => { decodedPhotos.delete(src) })
+  decodedPhotos.set(src, ready)
+  return ready
+}
+
 export default function ToppingLayer({ topping, reduced, portion = 0 }: { topping: SolidTopping; reduced: boolean | null; portion?: number }) {
   const profile = profiles[topping.id]
   const pieces = layouts.get(topping.id) ?? []
   const scattered = profile.motion === 'scatter'
-  const duration = profile.motion === 'lay' ? 0.34 : 0.28
+  const [ready, setReady] = useState(false)
 
-  return <motion.div className="topping-layer" data-ingredient={topping.id} aria-hidden="true"
+  useEffect(() => {
+    if (reduced) return
+    let active = true
+    void Promise.all([preparePhoto(toppingPhoto(topping.id)), preparePhoto(toppingPhoto(topping.id, false))]).then(() => {
+      if (active) setReady(true)
+    })
+    return () => { active = false }
+  }, [topping.id, reduced])
+
+  const entryClass = reduced ? '' : ready ? ' topping-enter' : ' topping-pending'
+  return <motion.div className={'topping-layer' + entryClass} data-ingredient={topping.id} aria-hidden="true"
     style={{ zIndex: profile.depth }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .15 }}>
-    {pieces.map((piece, index) => <motion.img className="topping-piece" key={index} alt=""
+    {pieces.map((piece, index) => <img className="topping-piece" key={index} alt=""
       src={toppingPhoto(topping.id, index % 3 !== 1)}
-      style={{ left: (portion ? 100 - piece.x : piece.x) + '%', top: (portion ? 100 - piece.y : piece.y) + '%', width: piece.width + '%' }}
-      initial={reduced ? false : { opacity: 0, scale: 1.19, x: piece.drift, y: -piece.drop, rotate: piece.rotation + (scattered ? 65 : 18) }}
-      animate={{ opacity: 1, scale: 1, x: 0, y: 0, rotate: piece.rotation }}
-      transition={{ duration: reduced ? 0 : duration, delay: reduced ? 0 : index / pieces.length * (scattered ? .42 : .31), ease: [0.22, 0.72, 0.36, 1] }}/>)}
+      style={{
+        left: (portion ? 100 - piece.x : piece.x) + '%',
+        top: (portion ? 100 - piece.y : piece.y) + '%',
+        width: piece.width + '%',
+        '--piece-angle': piece.rotation + 'deg',
+        '--piece-turn': (piece.rotation + (scattered ? 25 : 12)) + 'deg',
+        '--piece-drift': piece.drift * .35 + 'px',
+        '--piece-drop': -piece.drop + 'px',
+        '--piece-delay': index / pieces.length * (scattered ? .25 : .16) + 's',
+      } as CSSProperties}/>)}
   </motion.div>
 }
