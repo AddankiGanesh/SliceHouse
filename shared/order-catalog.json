@@ -1,0 +1,131 @@
+{
+  "menu": {
+    "margherita": {
+      "name": "Classic Margherita",
+      "price": 299
+    },
+    "garden": {
+      "name": "Garden Party",
+      "price": 369
+    },
+    "four-cheese": {
+      "name": "Four Cheese",
+      "price": 419
+    },
+    "tandoori": {
+      "name": "Tandoori Chicken",
+      "price": 449
+    },
+    "bbq": {
+      "name": "Smoky BBQ Chicken",
+      "price": 469
+    },
+    "pepperoni": {
+      "name": "Double Pepperoni",
+      "price": 489
+    },
+    "pesto": {
+      "name": "Pesto Mushroom",
+      "price": 419
+    }
+  },
+  "toppings": {
+    "tomato": {
+      "name": "Cherry tomatoes",
+      "price": 25
+    },
+    "olives": {
+      "name": "Black olives",
+      "price": 30
+    },
+    "mushroom": {
+      "name": "Fresh mushrooms",
+      "price": 35
+    },
+    "pepper": {
+      "name": "Bell peppers",
+      "price": 30
+    },
+    "jalapeno": {
+      "name": "Jalapeños",
+      "price": 25
+    },
+    "onion": {
+      "name": "Red onions",
+      "price": 20
+    },
+    "mozzarella": {
+      "name": "Mozzarella",
+      "price": 50
+    },
+    "basil": {
+      "name": "Fresh basil",
+      "price": 25
+    },
+    "chicken": {
+      "name": "Tandoori chicken",
+      "price": 75
+    },
+    "meat-pepperoni": {
+      "name": "Pepperoni",
+      "price": 75
+    },
+    "corn": {
+      "name": "Sweet corn",
+      "price": 25
+    },
+    "cheddar": {
+      "name": "Shredded cheddar",
+      "price": 45
+    },
+    "parmesan": {
+      "name": "Parmesan-style flakes",
+      "price": 50
+    },
+    "gouda": {
+      "name": "Gouda cubes",
+      "price": 50
+    },
+    "paneer": {
+      "name": "Spiced paneer",
+      "price": 55
+    }
+  },
+  "crusts": {
+    "crust-hand": {
+      "name": "Hand tossed",
+      "price": 249
+    },
+    "crust-thin": {
+      "name": "Thin crust",
+      "price": 259
+    },
+    "crust-pan": {
+      "name": "Pan crust",
+      "price": 279
+    },
+    "crust-cheese": {
+      "name": "Cheese burst",
+      "price": 329
+    }
+  },
+  "sizes": {
+    "8": {
+      "name": "Personal",
+      "extra": -50
+    },
+    "10": {
+      "name": "Small",
+      "extra": 0
+    },
+    "12": {
+      "name": "Medium",
+      "extra": 100
+    },
+    "14": {
+      "name": "Large",
+      "extra": 200
+    }
+  },
+  "taxPercent": 5
+}

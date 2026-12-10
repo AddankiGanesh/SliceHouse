@@ -1,0 +1,40 @@
+{
+  "phoneInput": "\\+?[0-9() .-]+",
+  "fields": {
+    "name": {
+      "label": "Full name",
+      "maxLength": 100,
+      "format": "(?=.*\\p{L})[\\p{L}\\p{M}\\u200c\\u200d .’'\\-]+",
+      "required": "Enter the recipient’s name.",
+      "invalid": "Use letters, spaces, apostrophes, hyphens, or periods."
+    },
+    "phone": {
+      "label": "Phone number",
+      "maxLength": 24,
+      "format": "[1-9][0-9]{9}",
+      "required": "Enter a delivery phone number.",
+      "invalid": "Enter a 10-digit Indian phone number, with or without +91."
+    },
+    "street": {
+      "label": "Street address",
+      "maxLength": 240,
+      "format": "(?=.*[\\p{L}\\p{N}])[^\\p{Cc}\\p{Cs}<>]+",
+      "required": "Enter a street address.",
+      "invalid": "Enter a street address using letters or numbers."
+    },
+    "city": {
+      "label": "City",
+      "maxLength": 100,
+      "format": "(?=.*\\p{L})[\\p{L}\\p{M}\\p{N}\\u200c\\u200d .,’'\\-]+",
+      "required": "Enter the delivery city.",
+      "invalid": "Enter a city name."
+    },
+    "pin": {
+      "label": "PIN code",
+      "maxLength": 6,
+      "format": "[1-9][0-9]{5}",
+      "required": "Enter the PIN code.",
+      "invalid": "Enter a 6-digit Indian PIN code."
+    }
+  }
+}

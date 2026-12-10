@@ -22,3 +22,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+/backend/target/
+/backend/data/
+/.metals/
+.env
+.env.*
+!.env.example

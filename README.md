@@ -20,3 +20,105 @@ npm run dev
 Use the local URL printed by Vite. Run `npm run build` to generate the static output in `dist/`.
 
 The cart persists locally. The checkout demo uses sample rupee prices and a 5% demo tax, with a sample or manually entered delivery address and a simulated payment option.
+## Run the Spring Boot account service
+
+Use Java 17 and Maven. In one terminal, run the API from the repository root.
+
+```powershell
+cd backend
+mvn spring-boot:run "-Dspring-boot.run.profiles=local"
+```
+
+In a second terminal, run `npm run dev` from the repository root and open the Vite URL. Vite proxies `/api` to the Spring Boot service on `127.0.0.1:8091`. Use a local SMTP inbox such as [Mailpit](https://mailpit.axllent.org/) on port 1025. Open its web inbox at `http://127.0.0.1:8025` to read the registration code. Local account records are stored in the ignored `backend/data/` directory.
+
+Try registering from the profile icon or from checkout. Registration verifies an email code before activating the account, and checkout asks for sign-in after displaying the total. The delivery form and order confirmation are still a demo.
+
+The API uses Spring Security, Argon2id password hashes, CSRF protection and server-side sessions. The local profile permits HTTP on loopback. For a hosted environment, use HTTPS, serve or proxy the API under the same origin as the frontend, and configure your SMTP provider and sender using environment variables. The in-memory sessions and rate limits are scoped to one service instance.
+
+## Use PostgreSQL locally
+
+If PostgreSQL is running locally, connect as its administrator and create a dedicated database and login. In PowerShell, open `psql` using your installed version’s `bin` directory.
+
+```powershell
+& 'C:/Program Files/PostgreSQL/18/bin/psql.exe' -h 127.0.0.1 -p 5432 -U postgres -d postgres
+```
+
+At the `psql` prompt, run the following. Enter a new password for `slicehouse_app` when prompted.
+
+```sql
+CREATE ROLE slicehouse_app LOGIN;
+\password slicehouse_app
+CREATE DATABASE slicehouse OWNER slicehouse_app;
+\q
+```
+
+Stop any running Slice House backend. From the repository root, start Spring Boot with both profiles. Use the `slicehouse_app` password at the credential prompt.
+
+```powershell
+$env:SLICEHOUSE_DB_PASSWORD = (Get-Credential -UserName slicehouse_app -Message 'Enter your database password').GetNetworkCredential().Password
+cd backend
+mvn spring-boot:run "-Dspring-boot.run.profiles=local,postgres"
+```
+
+Spring Boot creates `customer_account` on startup. The `postgres` profile defaults to `jdbc:postgresql://127.0.0.1:5432/slicehouse` and the `slicehouse_app` login. Override them with `SLICEHOUSE_DB_URL` and `SLICEHOUSE_DB_USER` if needed. The existing H2 accounts stay in the local file. A new PostgreSQL database starts with an empty account table.
+
+## Orders and confirmation email
+
+With the account service running, sign in, add pizzas, and place an order. Checkout shows the saved order number and the backend’s totals. Open your profile and select **Order history** to view receipts. Online payment remains simulated.
+
+Spring Boot prices orders from `shared/order-catalog.json`, which also supplies the storefront prices. Creating orders uses the existing session cookie and CSRF header. The backend associates orders with the signed-in account and uses an idempotency key to handle retries. The delivery address stays in the order record.
+
+Confirmation email uses the SMTP settings already configured for registration. A pending email is stored with the order and retried on mail failure. The confirmation screen and order history are available once the database saves the order.
+
+Run `mvn -f backend/pom.xml verify` to check the order API against an isolated test database.
+
+## Enable Google sign-in
+
+In Google Cloud, set up the OAuth consent screen and create a **Web application** OAuth client. Add `http://localhost:5173/api/auth/google/callback` as an authorized redirect URI. Use the same `localhost` origin when opening the React app. If Google asks you to add a test user, add the Google account you intend to test with. See the [Google OAuth web-server setup](https://developers.google.com/identity/protocols/oauth2/web-server).
+
+In the backend PowerShell window, keep your existing database and mail variables, then enter your OAuth client credentials and run the additional `google` profile.
+
+```powershell
+$env:SLICEHOUSE_GOOGLE_CLIENT_ID = Read-Host 'Google OAuth client ID'
+$env:SLICEHOUSE_GOOGLE_CLIENT_SECRET = (Get-Credential -UserName 'Google OAuth client' -Message 'Enter the OAuth client secret').GetNetworkCredential().Password
+mvn spring-boot:run "-Dspring-boot.run.profiles=local,postgres,google"
+```
+
+Existing customers can sign in with their password, choose **Link Google** in their profile, and confirm their password before selecting a Google account. Linked accounts keep their existing Slice House order history. Google registration accepts a verified Gmail or Google Workspace email. Checkout resumes after Google returns the customer to Slice House.
+
+For a hosted environment, register the deployed HTTPS callback with Google, set `SLICEHOUSE_GOOGLE_REDIRECT_URI` to that full URL, and route `/api` to Spring Boot on the same public origin as the frontend. Store the OAuth credentials as backend environment variables.
+
+## Password recovery
+
+Choose **Forgot password?** on the sign-in form and request a link using the email on the account. Spring Boot uses the SMTP settings already configured for registration. For Gmail, check the receiving inbox. With Mailpit, open the local inbox.
+
+The single-use link expires in 20 minutes. After changing the password, sign in again with the new password. Existing sessions for the account are rejected on their next request. Accounts created only through Google can continue using **Continue with Google**.
+
+The local profile sends links pointing to `http://localhost:5173`. On the hosted backend, set `SLICEHOUSE_PUBLIC_ORIGIN` to the storefront's public HTTPS origin so customers open the correct site.
+
+
+## Enable authenticator-app verification
+
+Set an encryption key on the Spring Boot backend before enabling the feature. Keep the same key across restarts and deployments. Losing it prevents the backend from reading the setup keys of existing authenticators. Use the deployment platform’s secret storage in production.
+
+In your backend PowerShell window, these commands create a local key once, protect it with your Windows account, and load it into the environment for Spring Boot. Run the same block in a new terminal to reload the existing key.
+
+```powershell
+$mfaFolder = Join-Path $env:LOCALAPPDATA 'SliceHouse'
+$mfaKeyFile = Join-Path $mfaFolder 'authenticator-key.dpapi'
+if (!(Test-Path -LiteralPath $mfaKeyFile)) {
+    New-Item -ItemType Directory -Force -Path $mfaFolder | Out-Null
+    $keyBytes = New-Object byte[] 32
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $generator.GetBytes($keyBytes) } finally { $generator.Dispose() }
+    $protectedKey = ConvertTo-SecureString ([Convert]::ToBase64String($keyBytes)) -AsPlainText -Force
+    ConvertFrom-SecureString $protectedKey | Set-Content -LiteralPath $mfaKeyFile
+}
+$protectedKey = (Get-Content -LiteralPath $mfaKeyFile -Raw).Trim() | ConvertTo-SecureString
+$env:SLICEHOUSE_MFA_ENCRYPTION_KEY = [Net.NetworkCredential]::new('', $protectedKey).Password
+mvn spring-boot:run "-Dspring-boot.run.profiles=local,postgres,google"
+```
+
+After signing in, open **Profile → Set up authenticator**. Enter one code to finish setup, then save the recovery codes. Setup and turning off verification require a sign-in within the last five minutes.
+
+An enrolled customer confirms sign-in with an authenticator code on browsers they have yet to remember. A successful challenge can remember the browser for 30 days. Checkout requires a fresh code for each new order, including on remembered browsers. If the app has just used the current code, wait for the next one. A recovery code can substitute once.

@@ -1,0 +1,82 @@
+export type Account = { id: string; name: string; email: string; googleLinked?: boolean; mfaEnabled?: boolean }
+
+async function authRequest(path: string, init?: RequestInit) {
+  try {
+    const response = await fetch('/api/auth/' + path, { ...init, cache: 'no-store' })
+    if (response.ok && response.status !== 200) return response
+    if (response.ok && response.headers.get('content-type')?.includes('application/json')) return response
+
+    const body = await response.json().catch(() => null)
+    throw new Error(body?.message ?? 'Could not complete the request. Try again.')
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error('The account service is unavailable. Try again shortly.')
+    throw error
+  }
+}
+
+export async function currentAccount(): Promise<Account | null> {
+  const response = await fetch('/api/auth/me', { cache: 'no-store' }).catch(() => null)
+  if (response?.status === 401) return null
+  if (!response?.ok || !response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('The account service is unavailable. Try again shortly.')
+  }
+  return response.json()
+}
+
+export async function csrfHeaders(): Promise<Record<string, string>> {
+  const csrf: { headerName: string; token: string } = await (await authRequest('csrf')).json()
+  return { [csrf.headerName]: csrf.token }
+}
+
+type AuthAction = 'login' | 'register' | 'verify' | 'logout' | 'password/forgot' | 'password/reset'
+  | 'mfa/setup' | 'mfa/enable' | 'mfa/disable' | 'mfa/verify' | 'mfa/cancel'
+
+export async function authAction(path: AuthAction, data?: Record<string, string | boolean>) {
+  return authRequest(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
+    body: data ? JSON.stringify(data) : undefined,
+  })
+}
+
+export type AuthDestination = 'profile' | 'checkout'
+
+export async function authProviders(): Promise<{ google: boolean; mfa: boolean }> {
+  return (await authRequest('providers')).json()
+}
+
+export async function mfaPending() {
+  return (await (await authRequest('mfa/status')).json()).pending === true
+}
+
+export async function beginGoogle(destination: AuthDestination, password?: string) {
+  const response = await authRequest('google/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
+    body: JSON.stringify({ destination: destination.toUpperCase(), link: password !== undefined, password }),
+  })
+  const data = await response.json()
+  if (data.url !== '/api/auth/google/authorize/google') throw new Error('Could not start Google sign-in.')
+  window.location.assign(data.url)
+}
+
+export function googleReturn() {
+  const params = new URLSearchParams(window.location.search)
+  const result = params.get('google')
+  const destination = params.get('return') === 'checkout' ? 'checkout' : 'profile'
+  if (result === null) return null
+  return { result, destination }
+}
+
+export function googleNotice(result?: string) {
+  switch (result) {
+    case 'success':
+    case 'mfa-required': return ''
+    case 'linked': return 'Google is now linked to your Slice House account.'
+    case 'existing-account': return 'An account already uses that email. Sign in with your Slice House password, then link Google from your profile.'
+    case 'link-conflict': return 'That Google account is already linked, or your Slice House account has a Google sign-in.'
+    case 'unverified-email': return 'Use a verified Gmail or Google Workspace account, or register with your email and password.'
+    case undefined: return ''
+    default: return 'Google sign-in was interrupted or expired. Please try again.'
+  }
+}

@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react'
-import { asset, menu, money, taxRate, toppingPhoto, toppings } from './menu'
+import { asset, crusts, menu, money, sizes, taxRate, toppingPhoto, toppings } from './menu'
 import type { Dietary, Pizza, Topping } from './menu'
 import ToppingLayer from './ToppingLayer'
+import AccountForm from './AccountForm'
+import OrderHistory from './OrderHistory'
+import { OrderApiError, submitOrder } from './orders'
+import type { Order } from './orders'
+import CheckoutAddressFields from './CheckoutAddressFields'
+import { addressError, addressFields, readCheckoutAddress, validateAddress } from './checkoutAddress'
+import type { Address, AddressErrors, AddressField } from './checkoutAddress'
+import { authAction, authProviders, currentAccount, googleNotice, googleReturn } from './auth'
+import GoogleSignIn from './GoogleSignIn'
+import { AuthenticatorInput, AuthenticatorSettings } from './TwoFactor'
+import { ResetPassword, resetLinkPrefix } from './PasswordRecovery'
+import type { Account } from './auth'
 import './App.css'
 
 type Line = { id: string; name: string; price: number; qty: number; description?: string; image: string }
-type Address = { name: string; phone: string; street: string; city: string; pin: string }
 const emptyAddress: Address = { name: '', phone: '', street: '', city: '', pin: '' }
 const demoAddress: Address = { name: 'Demo Customer', phone: '9000000000', street: '10 Sample Lane', city: 'Hyderabad', pin: '500001' }
 const storageKey = 'slice-house-cart-v1'
@@ -27,6 +38,7 @@ function savedCart(): Line[] {
 
 function Icon({ name, size = 24 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
+    account: <><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-1a7.5 7.5 0 0 1 15 0v1"/></>,
     bag: <><path d="M5 8h14l1.5 13H3.5L5 8Z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></>,
     pizza: <><path d="M3 7a17 17 0 0 1 18 0l-9 14L3 7Z"/><path d="M5.2 10a12.5 12.5 0 0 1 13.6 0"/><circle cx="12" cy="12.5" r=".9"/><circle cx="10.6" cy="16" r=".6"/></>,
     plus: <path d="M12 5v14M5 12h14"/>,
@@ -135,18 +147,6 @@ function Builder({ add }: { add: (line: Line, delta: number) => void }) {
   const [selected, setSelected] = useState<Topping[]>([])
   const [crust, setCrust] = useState(0)
   const [size, setSize] = useState(1)
-  const sizes = [
-    { name: 'Personal', inches: 8, extra: -50 },
-    { name: 'Small', inches: 10, extra: 0 },
-    { name: 'Medium', inches: 12, extra: 100 },
-    { name: 'Large', inches: 14, extra: 200 },
-  ]
-  const crusts = [
-    { name: 'Hand tossed', image: 'crust-hand', price: 249 },
-    { name: 'Thin crust', image: 'crust-thin', price: 259 },
-    { name: 'Pan crust', image: 'crust-pan', price: 279 },
-    { name: 'Cheese burst', image: 'crust-cheese', price: 329 },
-  ]
   const reduced = useReducedMotion()
   const shown = toppings.filter((topping) => filter === 'meat' || topping.dietary === 'veg')
   const price = crusts[crust].price + sizes[size].extra + selected.reduce((total, topping) => total + topping.price, 0)
@@ -220,12 +220,23 @@ function Builder({ add }: { add: (line: Line, delta: number) => void }) {
   </section>
 }
 
-function Cart({ items, onClose, change, clear }: { items: Line[]; onClose: () => void; change: (line: Line, delta: number) => void; clear: () => void }) {
+function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
+  items: Line[]; onClose: () => void; change: (line: Line, delta: number) => void; clear: () => void
+  googleEnabled: boolean; googleResult?: string
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [step, setStep] = useState<'cart' | 'checkout' | 'success'>('cart')
+  const [step, setStep] = useState<'cart' | 'authenticate' | 'checkout' | 'success'>(googleResult && googleResult !== 'success' && items.length ? 'authenticate' : 'cart')
+  const [resumeGoogleCheckout] = useState(googleResult === 'success' && items.length > 0)
+  const [checkoutBusy, setCheckoutBusy] = useState(resumeGoogleCheckout)
+  const [checkoutError, setCheckoutError] = useState('')
+  const [requiresMfa, setRequiresMfa] = useState(false)
   const [address, setAddress] = useState<Address>(emptyAddress)
+  const [addressErrors, setAddressErrors] = useState<AddressErrors>({})
   const [addressChoice, setAddressChoice] = useState('manual')
-  const [payment, setPayment] = useState('delivery')
+  const [payment, setPayment] = useState<Order['payment']>('DELIVERY')
+  const [order, setOrder] = useState<Order>()
+  const attempt = useRef<{ body: string; key: string } | undefined>(undefined)
+  const submitting = useRef(false)
   const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0)
   const tax = Math.round(subtotal * taxRate * 100) / 100
   const total = subtotal + tax
@@ -238,16 +249,100 @@ function Cart({ items, onClose, change, clear }: { items: Line[]; onClose: () =>
     return () => { element?.close(); document.body.style.overflow = original }
   }, [])
 
-  function placeOrder(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!items.length) return
-    clear()
-    setStep('success')
+  useEffect(() => {
+    if (!resumeGoogleCheckout) return
+    let active = true
+      void currentAccount().then(account => {
+        if (active) {
+          setRequiresMfa(account?.mfaEnabled === true)
+          setStep(account ? 'checkout' : 'authenticate')
+        }
+      }).catch((failure: Error) => {
+        if (active) setCheckoutError(failure.message)
+      }).finally(() => {
+        if (active) setCheckoutBusy(false)
+      })
+    return () => { active = false }
+  }, [resumeGoogleCheckout])
+
+  function showAddressErrors(errors: AddressErrors) {
+    setAddressErrors(errors)
+    const first = addressFields.find(field => errors[field])
+    if (first) {
+      requestAnimationFrame(() => dialog.current?.querySelector<HTMLInputElement>('#delivery-' + first)?.focus())
+    }
   }
 
-  return <dialog className="cart-dialog" ref={dialog} aria-labelledby="cart-title" onCancel={(event) => { event.preventDefault(); onClose() }} onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+  function updateAddress(field: AddressField, value: string) {
+    setAddressChoice('manual')
+    setAddress(current => ({ ...current, [field]: value }))
+    setAddressErrors(current => current[field] ? { ...current, [field]: addressError(field, value) } : current)
+  }
+
+  function submitCheckout(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submitting.current) return
+    const input = readCheckoutAddress(event.currentTarget)
+    const errors = validateAddress(input)
+    setAddress(input)
+    showAddressErrors(errors)
+    if (addressFields.some(field => errors[field])) {
+      setCheckoutError('Check the highlighted delivery details.')
+      return
+    }
+    const code = String(new FormData(event.currentTarget).get('authenticatorCode') ?? '').trim()
+    if (requiresMfa && !code) {
+      setCheckoutError('Enter a fresh authenticator code to place your order.')
+      dialog.current?.querySelector<HTMLInputElement>('[name="authenticatorCode"]')?.focus()
+      return
+    }
+    void proceed(input, code)
+  }
+
+  async function proceed(deliveryAddress?: Address, code?: string) {
+    if (!items.length || submitting.current) return
+    submitting.current = true
+    setCheckoutBusy(true)
+    setCheckoutError('')
+    try {
+      const account = await currentAccount()
+      if (!account) {
+        setStep('authenticate')
+      } else if (deliveryAddress) {
+        const receipt = await submitOrder({
+          items: items.map(({ id, qty }) => ({ id, quantity: qty })),
+          address: deliveryAddress,
+          payment,
+        }, attempt.current, value => { attempt.current = value }, code)
+        setOrder(receipt)
+        clear()
+        setStep('success')
+      } else {
+        setRequiresMfa(account.mfaEnabled === true)
+        setStep('checkout')
+      }
+    } catch (failure) {
+      if (failure instanceof OrderApiError && failure.status === 401) {
+        setStep('authenticate')
+      } else if (failure instanceof Error) {
+        if (failure instanceof OrderApiError) {
+          if (Object.keys(failure.fields).length) showAddressErrors(failure.fields)
+          if (failure.code === 'mfa_required' || failure.code === 'mfa_invalid') {
+            setRequiresMfa(true)
+            requestAnimationFrame(() => dialog.current?.querySelector<HTMLInputElement>('[name="authenticatorCode"]')?.focus())
+          }
+        }
+        setCheckoutError(failure.message)
+      }
+    } finally {
+      submitting.current = false
+      setCheckoutBusy(false)
+    }
+  }
+
+  return <dialog className="cart-dialog" ref={dialog} aria-labelledby="cart-title" onCancel={(event) => { event.preventDefault(); if (!submitting.current) onClose() }} onClick={(event) => { if (event.target === event.currentTarget && !submitting.current) onClose() }}>
     <div className="drawer">
-      <div className="drawer-head"><h2 id="cart-title">{step === 'cart' ? 'Your cart' : step === 'checkout' ? 'Checkout' : 'Order confirmed'}</h2><button className="icon-button" onClick={onClose} aria-label="Close cart"><Icon name="close"/></button></div>
+      <div className="drawer-head"><h2 id="cart-title">{step === 'cart' ? 'Your cart' : step === 'checkout' ? 'Checkout' : step === 'authenticate' ? 'Account' : 'Order confirmed'}</h2><button className="icon-button" onClick={onClose} disabled={checkoutBusy} aria-label="Close cart"><Icon name="close"/></button></div>
       {step === 'cart' && (items.length ? <>
         <ul className="cart-list">{items.map((item) => <li key={item.id} className="cart-line">
           <img src={asset(item.image === 'dough' ? 'sauced-pizza' : item.image)} alt=""/>
@@ -256,42 +351,48 @@ function Cart({ items, onClose, change, clear }: { items: Line[]; onClose: () =>
             <Quantity qty={item.qty} name={item.name} onChange={(delta) => change(item, delta)}/></div>
           <strong>{money(item.price * item.qty)}</strong>
         </li>)}</ul>
-        <div className="drawer-footer"><Totals subtotal={subtotal} tax={tax} total={total}/><button className="button primary wide" onClick={() => setStep('checkout')}>Continue to checkout</button></div>
+        <div className="drawer-footer"><Totals subtotal={subtotal} tax={tax} total={total}/>{checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}<button className="button primary wide" disabled={checkoutBusy} onClick={() => void proceed()}>{checkoutBusy ? 'Please wait…' : 'Continue to checkout'}</button></div>
       </> : <div className="empty-cart"><Icon name="bag" size={42}/><p>Your cart is empty.</p><a href="#menu" className="button primary" onClick={onClose}>Browse pizzas</a></div>)}
-      {step === 'checkout' && <form className="checkout" onSubmit={placeOrder}>
-        <button type="button" className="text-button" onClick={() => setStep('cart')}>Back to cart</button>
-        <p className="demo-note">Demo checkout. No payment will be collected.</p>
+      {step === 'authenticate' && <>
+        {googleNotice(googleResult) && <p className="account-notice account-error" role="alert">{googleNotice(googleResult)}</p>}
+        <AccountForm googleEnabled={googleEnabled} destination="checkout" initialMfa={googleResult === 'mfa-required'}
+          onBack={() => setStep('cart')} onAccount={account => {
+            setRequiresMfa(account.mfaEnabled === true)
+            setStep('checkout')
+          }}/>
+      </>}
+      {step === 'checkout' && <form className="checkout" noValidate onSubmit={submitCheckout}>
+        <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => setStep('cart')}>Back to cart</button>
+        <p className="demo-note">Orders are saved. Online payment is simulated.</p>
         <label className="address-choice">Address option
-          <select value={addressChoice} onChange={(event) => {
+          <select value={addressChoice} disabled={checkoutBusy} onChange={(event) => {
             const choice = event.target.value
             setAddressChoice(choice)
             setAddress(choice === 'demo' ? demoAddress : emptyAddress)
+            setAddressErrors({})
+            setCheckoutError('')
           }}>
             <option value="manual">Enter a delivery address</option>
             <option value="demo">Use sample address</option>
           </select>
         </label>
-        <fieldset><legend>Delivery address</legend>
-          {([
-            ['name', 'Full name', 'name', 'text'],
-            ['phone', 'Phone number', 'tel', 'tel'],
-            ['street', 'Street address', 'street-address', 'text'],
-            ['city', 'City', 'address-level2', 'text'],
-            ['pin', 'PIN code', 'postal-code', 'text'],
-          ] as const).map(([field, label, autocomplete, type]) => <label key={field}>{label}
-            <input required type={type} autoComplete={autocomplete} inputMode={field === 'pin' ? 'numeric' : undefined}
-              pattern={field === 'pin' ? '[0-9]{6}' : undefined} value={address[field]}
-              onChange={(event) => {
-                setAddressChoice('manual')
-                setAddress({ ...address, [field]: event.target.value })
-              }}/>
-          </label>)}
-        </fieldset>
-        <label className="payment-label">Payment method<select value={payment} onChange={(event) => setPayment(event.target.value)}><option value="delivery">Pay on delivery</option><option value="demo">Simulated online payment</option></select></label>
+        <CheckoutAddressFields address={address} errors={addressErrors} disabled={checkoutBusy} onChange={updateAddress}
+          onBlur={(field, value) => setAddressErrors(current => ({ ...current, [field]: addressError(field, value) }))}/>
+        <label className="payment-label">Payment method<select value={payment} disabled={checkoutBusy} onChange={(event) => setPayment(event.target.value === 'DEMO' ? 'DEMO' : 'DELIVERY')}><option value="DELIVERY">Pay on delivery</option><option value="DEMO">Simulated online payment</option></select></label>
         <Totals subtotal={subtotal} tax={tax} total={total}/>
-        <button className="button primary wide" type="submit">{payment === 'demo' ? 'Simulate payment & place order' : 'Place demo order'}</button>
+        {requiresMfa && <fieldset className="checkout-authenticator" disabled={checkoutBusy}>
+          <legend>Verify this order</legend>
+          <AuthenticatorInput/>
+        </fieldset>}
+        {checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}
+        <button className="button primary wide" type="submit" disabled={checkoutBusy}>{checkoutBusy ? 'Please wait…' : payment === 'DEMO' ? 'Simulate payment & place order' : 'Place order'}</button>
       </form>}
-      {step === 'success' && <div className="empty-cart"><div className="success-icon"><Icon name="check" size={36}/></div><p>Thanks, {address.name.trim()}!</p><small>Your demo order has been placed.</small><a className="button primary" href="#menu" onClick={onClose}>Back to menu</a></div>}
+      {step === 'success' && order && <div className="empty-cart order-success" role="status">
+        <div className="success-icon"><Icon name="check" size={36}/></div><p>Thanks, {address.name.trim()}!</p>
+        <small className="order-reference">Order {order.orderNumber}</small>
+        <Totals subtotal={order.subtotalPaise / 100} tax={order.taxPaise / 100} total={order.totalPaise / 100}/>
+        <a className="button primary" href="#menu" onClick={onClose}>Back to menu</a>
+      </div>}
     </div>
   </dialog>
 }
@@ -300,9 +401,91 @@ function Totals({ subtotal, tax, total }: { subtotal: number; tax: number; total
   return <dl className="totals"><div><dt>Subtotal</dt><dd>{money(subtotal)}</dd></div><div><dt>Tax ({taxRate * 100}%)</dt><dd>{money(tax)}</dd></div><div className="grand-total"><dt>Total</dt><dd>{money(total)}</dd></div></dl>
 }
 
+function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToken, onResetDone }: {
+  onClose: () => void; googleEnabled: boolean; googleResult?: string
+  resetToken: string | null; onResetDone: () => void; mfaAvailable: boolean
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [account, setAccount] = useState<Account | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [signingOut, setSigningOut] = useState(false)
+  const [showOrders, setShowOrders] = useState(false)
+  const [error, setError] = useState('')
+
+  async function signOut() {
+    setSigningOut(true)
+    setError('')
+    try {
+      await authAction('logout')
+      setAccount(null)
+      setShowOrders(false)
+    } catch (failure) {
+      if (failure instanceof Error) setError(failure.message)
+    } finally {
+      setSigningOut(false)
+    }
+  }
+
+  useEffect(() => {
+    const element = dialog.current
+    let active = true
+    element?.showModal()
+    const original = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    if (resetToken === null) void currentAccount().then(user => {
+      if (active) setAccount(user)
+    }).catch((failure: Error) => {
+      if (active) setError(failure.message)
+    }).finally(() => {
+      if (active) setLoading(false)
+    })
+    return () => {
+      active = false
+      element?.close()
+      document.body.style.overflow = original
+    }
+  }, [resetToken])
+
+  return <dialog className="cart-dialog" ref={dialog} aria-labelledby="profile-title"
+    onCancel={event => { event.preventDefault(); onClose() }}
+    onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="drawer">
+      <div className="drawer-head"><h2 id="profile-title">{resetToken === null ? 'Your account' : 'Reset password'}</h2><button className="icon-button"
+        onClick={onClose} aria-label="Close account"><Icon name="close"/></button></div>
+      {resetToken !== null ? <ResetPassword token={resetToken} onDone={onResetDone}/> : <>
+      {loading && <p className="account-body" role="status">Checking your account…</p>}
+      {googleNotice(googleResult) && <p className="account-notice" role={googleResult === 'linked' ? 'status' : 'alert'}>{googleNotice(googleResult)}</p>}
+      {!loading && !account && !error && <AccountForm googleEnabled={googleEnabled} initialMfa={googleResult === 'mfa-required'} onAccount={setAccount}/>}
+      {error && <p className="account-body account-error" role="alert">{error}</p>}
+      {account && <div className="account-body">
+        <h3>{account.name}</h3><p>{account.email}</p>
+        <div className="profile-actions">
+          <button className="button primary" aria-expanded={showOrders} onClick={() => setShowOrders(visible => !visible)}>
+            Order history
+          </button>
+          <button className="button secondary" onClick={() => void signOut()} disabled={signingOut}>
+            {signingOut ? 'Signing out…' : 'Sign out'}
+          </button>
+        </div>
+        {googleEnabled && <div className="google-profile">
+          {account.googleLinked ? <small>Google sign-in linked</small> : <GoogleSignIn destination="profile" link/>}
+        </div>}
+        {(mfaAvailable || account.mfaEnabled) && <AuthenticatorSettings account={account} onAccount={setAccount}/>}
+        {showOrders && <OrderHistory/>}
+      </div>}
+      </>}
+    </div>
+  </dialog>
+}
+
 export default function App() {
   const [items, setItems] = useState<Line[]>(savedCart)
-  const [cartOpen, setCartOpen] = useState(false)
+  const [resetToken, setResetToken] = useState(() => window.location.hash.startsWith(resetLinkPrefix)
+    ? window.location.hash.slice(resetLinkPrefix.length) : null)
+  const [googleCallback, setGoogleCallback] = useState(googleReturn)
+  const [cartOpen, setCartOpen] = useState(resetToken === null && googleCallback?.destination === 'checkout')
+  const [profileOpen, setProfileOpen] = useState(resetToken !== null || googleCallback?.destination === 'profile')
+  const [providers, setProviders] = useState({ google: false, mfa: false })
   const count = items.reduce((sum, item) => sum + item.qty, 0)
   const countLabel = count + (count === 1 ? ' item' : ' items')
   const reduced = useReducedMotion()
@@ -310,6 +493,35 @@ export default function App() {
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify(items)) } catch { /* Storage is optional. */ }
   }, [items])
+
+  useEffect(() => {
+    let active = true
+    void authProviders().then(available => { if (active) setProviders(available) }).catch(() => {})
+    const url = new URL(window.location.href)
+    if (url.searchParams.has('google')) {
+      url.searchParams.delete('google')
+      url.searchParams.delete('return')
+    }
+    if (url.hash.startsWith(resetLinkPrefix)) url.hash = ''
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
+
+    function openResetLink() {
+      if (!window.location.hash.startsWith(resetLinkPrefix)) return
+      setResetToken(window.location.hash.slice(resetLinkPrefix.length))
+      setGoogleCallback(null)
+      setCartOpen(false)
+      setProfileOpen(true)
+      const cleanUrl = new URL(window.location.href)
+      cleanUrl.hash = ''
+      window.history.replaceState(window.history.state, '', cleanUrl)
+    }
+
+    window.addEventListener('hashchange', openResetLink)
+    return () => {
+      active = false
+      window.removeEventListener('hashchange', openResetLink)
+    }
+  }, [])
 
   function change(line: Line, delta: number) {
     setItems((current) => {
@@ -325,10 +537,14 @@ export default function App() {
     <a href="#main" className="skip-link">Skip to content</a>
     <header className="header"><div className="wrap header-inner">
       <Brand/><nav aria-label="Main navigation"><a href="#menu">Menu</a><a href="#builder">Build your own</a></nav>
+      <div className="header-actions">
+      <button className="account-trigger" aria-label="Open account" onClick={() => setProfileOpen(true)}><Icon name="account" size={21}/></button>
       <button className="cart-trigger" aria-label={'Open cart, ' + countLabel} onClick={() => setCartOpen(true)}><Icon name="bag" size={21}/><span>Cart</span><motion.span key={count} className="cart-count" initial={reduced ? false : { scale: .68 }} animate={{ scale: 1 }} aria-live="polite">{count}</motion.span></button>
+      </div>
     </div></header>
     <main id="main"><Hero/><Menu items={items} change={change}/><Builder add={change}/></main>
     <footer className="footer"><div className="wrap footer-inner"><Brand/><p>Built fresh, slice by slice.</p><a href="#top">Back to top</a></div></footer>
-    {cartOpen && <Cart items={items} onClose={() => setCartOpen(false)} change={change} clear={() => setItems([])}/>}
+    {profileOpen && <Profile key={resetToken === null ? 'account' : 'reset'} googleEnabled={providers.google} mfaAvailable={providers.mfa} googleResult={googleCallback?.result} resetToken={resetToken} onResetDone={() => setResetToken(null)} onClose={() => { setResetToken(null); setGoogleCallback(null); setProfileOpen(false) }}/>}
+    {cartOpen && <Cart items={items} googleEnabled={providers.google} googleResult={googleCallback?.result} onClose={() => { setGoogleCallback(null); setCartOpen(false) }} change={change} clear={() => setItems([])}/>}
   </>
 }

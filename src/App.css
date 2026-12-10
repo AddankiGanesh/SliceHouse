@@ -214,3 +214,60 @@ h1 em { font-style: normal; color: var(--red); }
 }
 @media (max-width: 380px) { .header-inner { gap: .38rem; } nav { gap: .47rem; } .button { padding-inline: .75rem; } .topping img { width: 31px; height: 31px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+.header-actions { display: flex; justify-self: end; align-items: center; gap: .55rem; }
+.account-trigger { width: 46px; height: 46px; flex: 0 0 auto; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: white; color: var(--ink); }
+.account-trigger:hover { color: var(--red); }
+.account-body { padding: 1.25rem; overflow-wrap: anywhere; }
+.account-body h3 { font: inherit; font-weight: 850; font-size: 1.35rem; margin: 0 0 .85rem; }
+.account-body > .text-button { margin-bottom: 1rem; }
+.account-form { display: grid; gap: .8rem; }
+.account-form label { display: grid; gap: .3rem; font-weight: 750; }
+.account-form input { min-width: 0; min-height: 44px; border: 1px solid #cdbeb3; background: white; border-radius: 7px; color: var(--ink); padding: .5rem .65rem; }
+.account-alternatives { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-top: .65rem; }
+.account-password-toggle { justify-self: start; }
+.account-form .text-button, .account-alternatives .text-button { min-height: 44px; }
+.account-error { color: #a01912; }
+@media (max-width: 768px) {
+  .header-actions { gap: .3rem; }
+  .account-trigger { width: 44px; height: 44px; }
+}
+@media (max-width: 440px) {
+  .header-inner { grid-template-columns: auto 1fr auto; }
+  .header-inner nav { justify-content: center; flex-wrap: wrap; gap: .14rem .55rem; text-align: center; }
+}
+
+.profile-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+.order-history { margin-top: 1.5rem; }
+.order-history-list, .order-receipt-body ul { list-style: none; margin: 0; padding: 0; }
+.order-history-list { display: grid; gap: .65rem; margin-block: .8rem; }
+.order-receipt { border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.order-receipt summary { min-height: 44px; display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: .65rem; padding: .8rem; cursor: pointer; list-style: none; }
+.order-receipt summary::-webkit-details-marker { display: none; }
+.order-receipt summary::after { content: ''; width: .5rem; height: .5rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); margin-inline: .2rem; }
+.order-receipt[open] summary::after { transform: rotate(225deg); }
+.order-receipt small { display: block; color: var(--muted); }
+.order-receipt-body { border-top: 1px solid var(--line); padding: .8rem; }
+.order-receipt-body li { margin-block: .7rem; }
+.order-reference { overflow-wrap: anywhere; color: var(--muted); font-size: .82rem; }
+.order-success .totals { width: min(100%, 18rem); }
+
+.google-signin, .google-profile { margin-top: 1rem; }
+.google-signin { width: 100%; }
+.google-button { position: relative; display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; padding: 0 40px; border-radius: 6px; border: 1px solid #747775; background: #fff; color: #1f1f1f; font: 500 14px Roboto, Arial, sans-serif; }
+.google-button img { position: absolute; left: 12px; }
+.google-button:hover:not(:disabled) { background: #f2f6fc; }
+.google-button:disabled { opacity: .7; cursor: wait; }
+.account-notice { margin: 1rem 1.25rem 0; font-size: .92rem; }
+
+.checkout fieldset label { align-content: start; }
+.checkout input[aria-invalid=true] { border-color: var(--dark-red); }
+.checkout-field-error { color: var(--dark-red); font-size: .8rem; font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
+
+.mfa-settings { margin-top: 1.5rem; }
+.mfa-settings p { margin-block: .5rem .85rem; }
+.mfa-qr { background: white; border: 1px solid var(--line); border-radius: 8px; }
+.mfa-setup-key, .mfa-recovery-codes code { overflow-wrap: anywhere; user-select: all; }
+.mfa-recovery-codes { margin-block: .75rem; padding-left: 1.35rem; }
+.account-form .mfa-remember { display: flex; align-items: center; gap: .55rem; min-height: 44px; }
+.account-form .mfa-remember input { width: 1.1rem; min-height: auto; height: 1.1rem; }
+.checkout .checkout-authenticator { grid-template-columns: 1fr; margin-top: 1rem; }
