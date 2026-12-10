@@ -265,9 +265,8 @@ h1 em { font-style: normal; color: var(--red); }
 
 .mfa-settings { margin-top: 1.5rem; }
 .mfa-settings p { margin-block: .5rem .85rem; }
-.mfa-qr { background: white; border: 1px solid var(--line); border-radius: 8px; }
+.mfa-qr { width: 240px; max-width: 100%; height: auto; image-rendering: pixelated; background: white; border: 1px solid var(--line); border-radius: 8px; }
 .mfa-setup-key, .mfa-recovery-codes code { overflow-wrap: anywhere; user-select: all; }
 .mfa-recovery-codes { margin-block: .75rem; padding-left: 1.35rem; }
 .account-form .mfa-remember { display: flex; align-items: center; gap: .55rem; min-height: 44px; }
 .account-form .mfa-remember input { width: 1.1rem; min-height: auto; height: 1.1rem; }
-.checkout .checkout-authenticator { grid-template-columns: 1fr; margin-top: 1rem; }

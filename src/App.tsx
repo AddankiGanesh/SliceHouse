@@ -13,7 +13,7 @@ import { addressError, addressFields, readCheckoutAddress, validateAddress } fro
 import type { Address, AddressErrors, AddressField } from './checkoutAddress'
 import { authAction, authProviders, currentAccount, googleNotice, googleReturn } from './auth'
 import GoogleSignIn from './GoogleSignIn'
-import { AuthenticatorInput, AuthenticatorSettings } from './TwoFactor'
+import { AuthenticatorSettings } from './TwoFactor'
 import { ResetPassword, resetLinkPrefix } from './PasswordRecovery'
 import type { Account } from './auth'
 import './App.css'
@@ -229,7 +229,6 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
   const [resumeGoogleCheckout] = useState(googleResult === 'success' && items.length > 0)
   const [checkoutBusy, setCheckoutBusy] = useState(resumeGoogleCheckout)
   const [checkoutError, setCheckoutError] = useState('')
-  const [requiresMfa, setRequiresMfa] = useState(false)
   const [address, setAddress] = useState<Address>(emptyAddress)
   const [addressErrors, setAddressErrors] = useState<AddressErrors>({})
   const [addressChoice, setAddressChoice] = useState('manual')
@@ -254,7 +253,6 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
     let active = true
       void currentAccount().then(account => {
         if (active) {
-          setRequiresMfa(account?.mfaEnabled === true)
           setStep(account ? 'checkout' : 'authenticate')
         }
       }).catch((failure: Error) => {
@@ -290,16 +288,10 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
       setCheckoutError('Check the highlighted delivery details.')
       return
     }
-    const code = String(new FormData(event.currentTarget).get('authenticatorCode') ?? '').trim()
-    if (requiresMfa && !code) {
-      setCheckoutError('Enter a fresh authenticator code to place your order.')
-      dialog.current?.querySelector<HTMLInputElement>('[name="authenticatorCode"]')?.focus()
-      return
-    }
-    void proceed(input, code)
+    void proceed(input)
   }
 
-  async function proceed(deliveryAddress?: Address, code?: string) {
+  async function proceed(deliveryAddress?: Address) {
     if (!items.length || submitting.current) return
     submitting.current = true
     setCheckoutBusy(true)
@@ -313,24 +305,19 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
           items: items.map(({ id, qty }) => ({ id, quantity: qty })),
           address: deliveryAddress,
           payment,
-        }, attempt.current, value => { attempt.current = value }, code)
+        }, attempt.current, value => { attempt.current = value })
         setOrder(receipt)
         clear()
         setStep('success')
       } else {
-        setRequiresMfa(account.mfaEnabled === true)
         setStep('checkout')
       }
     } catch (failure) {
       if (failure instanceof OrderApiError && failure.status === 401) {
         setStep('authenticate')
       } else if (failure instanceof Error) {
-        if (failure instanceof OrderApiError) {
-          if (Object.keys(failure.fields).length) showAddressErrors(failure.fields)
-          if (failure.code === 'mfa_required' || failure.code === 'mfa_invalid') {
-            setRequiresMfa(true)
-            requestAnimationFrame(() => dialog.current?.querySelector<HTMLInputElement>('[name="authenticatorCode"]')?.focus())
-          }
+        if (failure instanceof OrderApiError && Object.keys(failure.fields).length) {
+          showAddressErrors(failure.fields)
         }
         setCheckoutError(failure.message)
       }
@@ -356,10 +343,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
       {step === 'authenticate' && <>
         {googleNotice(googleResult) && <p className="account-notice account-error" role="alert">{googleNotice(googleResult)}</p>}
         <AccountForm googleEnabled={googleEnabled} destination="checkout" initialMfa={googleResult === 'mfa-required'}
-          onBack={() => setStep('cart')} onAccount={account => {
-            setRequiresMfa(account.mfaEnabled === true)
-            setStep('checkout')
-          }}/>
+          onBack={() => setStep('cart')} onAccount={() => setStep('checkout')}/>
       </>}
       {step === 'checkout' && <form className="checkout" noValidate onSubmit={submitCheckout}>
         <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => setStep('cart')}>Back to cart</button>
@@ -380,10 +364,6 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
           onBlur={(field, value) => setAddressErrors(current => ({ ...current, [field]: addressError(field, value) }))}/>
         <label className="payment-label">Payment method<select value={payment} disabled={checkoutBusy} onChange={(event) => setPayment(event.target.value === 'DEMO' ? 'DEMO' : 'DELIVERY')}><option value="DELIVERY">Pay on delivery</option><option value="DEMO">Simulated online payment</option></select></label>
         <Totals subtotal={subtotal} tax={tax} total={total}/>
-        {requiresMfa && <fieldset className="checkout-authenticator" disabled={checkoutBusy}>
-          <legend>Verify this order</legend>
-          <AuthenticatorInput/>
-        </fieldset>}
         {checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}
         <button className="button primary wide" type="submit" disabled={checkoutBusy}>{checkoutBusy ? 'Please wait…' : payment === 'DEMO' ? 'Simulate payment & place order' : 'Place order'}</button>
       </form>}

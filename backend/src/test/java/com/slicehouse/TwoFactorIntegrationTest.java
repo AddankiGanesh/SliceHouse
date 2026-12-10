@@ -59,7 +59,7 @@ class TwoFactorIntegrationTest {
     }
 
     @Test
-    void requiresFactorInNewBrowserAndForCheckoutEvenInTrustedBrowser() throws Exception {
+    void requiresFactorForUnrememberedSignInButNotForPlacingOrders() throws Exception {
         var original = login(new MockHttpSession(), null, false);
         var otherSession = login(new MockHttpSession(), null, false);
         var setup = mvc.perform(post("/api/auth/mfa/setup").session(original).with(csrf().asHeader()))
@@ -95,22 +95,15 @@ class TwoFactorIntegrationTest {
         mvc.perform(get("/api/auth/me").session(trustedLogin)).andExpect(jsonPath("$.mfaEnabled").value(true));
 
         UUID order = UUID.randomUUID();
+        mvc.perform(post("/api/orders").session(login(new MockHttpSession(), null, true)).with(csrf().asHeader())
+                        .header("Idempotency-Key", order).contentType("application/json").content(ORDER))
+                .andExpect(status().isUnauthorized());
         mvc.perform(post("/api/orders").session(trustedLogin).with(csrf().asHeader())
                         .header("Idempotency-Key", order).contentType("application/json").content(ORDER))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("mfa_required"));
-        assertEquals(0, database.queryForObject("SELECT count(*) FROM customer_order", Integer.class));
-
-        String next = recovery.get(1).asText();
-        mvc.perform(post("/api/orders").session(trustedLogin).with(csrf().asHeader())
-                        .header("Idempotency-Key", order).header("X-Authenticator-Code", next)
-                        .contentType("application/json").content(ORDER)).andExpect(status().isCreated());
+                .andExpect(status().isCreated());
         mvc.perform(post("/api/orders").session(trustedLogin).with(csrf().asHeader())
                         .header("Idempotency-Key", order).contentType("application/json").content(ORDER))
                 .andExpect(status().isOk());
-        mvc.perform(post("/api/orders").session(trustedLogin).with(csrf().asHeader())
-                        .header("Idempotency-Key", UUID.randomUUID()).header("X-Authenticator-Code", next)
-                        .contentType("application/json").content(ORDER))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("mfa_invalid"));
         assertEquals(1, database.queryForObject("SELECT count(*) FROM customer_order", Integer.class));
     }
 

@@ -121,4 +121,4 @@ mvn spring-boot:run "-Dspring-boot.run.profiles=local,postgres,google"
 
 After signing in, open **Profile → Set up authenticator**. Enter one code to finish setup, then save the recovery codes. Setup and turning off verification require a sign-in within the last five minutes.
 
-An enrolled customer confirms sign-in with an authenticator code on browsers they have yet to remember. A successful challenge can remember the browser for 30 days. Checkout requires a fresh code for each new order, including on remembered browsers. If the app has just used the current code, wait for the next one. A recovery code can substitute once.
+An enrolled customer confirms sign-in with an authenticator code on browsers they have yet to remember. A successful challenge can remember the browser for 30 days. If the app has just used the current code, wait for the next one. A recovery code can substitute once. Once signed in, customers can place orders without another code.

@@ -21,12 +21,10 @@ type Checkout = {
 export class OrderApiError extends Error {
   readonly status: number
   readonly fields: AddressErrors
-  readonly code?: string
-  constructor(message: string, status: number, fields: AddressErrors = {}, code?: string) {
+  constructor(message: string, status: number, fields: AddressErrors = {}) {
     super(message)
     this.status = status
     this.fields = fields
-    this.code = code
   }
 }
 
@@ -37,11 +35,11 @@ async function orderResponse<T>(response: Response): Promise<T> {
     : response.status === 403 ? 'Your checkout session changed. Please try again.'
     : response.status === 429 ? 'Too many checkout attempts. Please try again later.'
     : 'The order service is unavailable. Please try again.'
-  throw new OrderApiError(body?.message ?? hint, response.status, parseAddressErrors(body?.fields), body?.code)
+  throw new OrderApiError(body?.message ?? hint, response.status, parseAddressErrors(body?.fields))
 }
 
 export async function submitOrder(checkout: Checkout, attempt: { body: string; key: string } | undefined,
-  remember: (attempt: { body: string; key: string }) => void, authenticatorCode?: string): Promise<Order> {
+  remember: (attempt: { body: string; key: string }) => void): Promise<Order> {
   const body = JSON.stringify(checkout)
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body))
   const suffix = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -56,7 +54,6 @@ export async function submitOrder(checkout: Checkout, attempt: { body: string; k
     cache: 'no-store',
     headers: {
       'Content-Type': 'application/json', 'Idempotency-Key': key, ...await csrfHeaders(),
-      ...(authenticatorCode ? { 'X-Authenticator-Code': authenticatorCode } : {}),
     },
     body,
   }).catch(() => { throw new Error('Could not confirm your order. Retry this checkout to check its status.') })

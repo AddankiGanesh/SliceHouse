@@ -83,10 +83,6 @@ class TwoFactorService {
         revoke(customer.id);
     }
 
-    void checkout(long customer, String input) {
-        verify(customer, input);
-    }
-
     private boolean verify(long customer, String input) {
         var record = database.query("""
                 SELECT encrypted_secret, last_counter FROM customer_mfa WHERE customer_id = ? FOR UPDATE

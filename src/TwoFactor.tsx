@@ -3,13 +3,10 @@ import type { FormEvent } from 'react'
 import { authAction, currentAccount } from './auth'
 import type { Account } from './auth'
 
-export function AuthenticatorInput({ onChange, value, label = 'Authenticator or recovery code' }: {
-  onChange?: (code: string) => void; value?: string; label?: string
-}) {
+function AuthenticatorInput({ label = 'Authenticator or recovery code' }: { label?: string }) {
   const id = useId()
   return <label htmlFor={id}>{label}
-    <input id={id} name="authenticatorCode" value={value} maxLength={40}
-      onChange={event => onChange?.(event.currentTarget.value)} autoComplete="one-time-code"
+    <input id={id} name="authenticatorCode" maxLength={40} autoComplete="one-time-code"
       autoCapitalize="characters" spellCheck={false} required/>
   </label>
 }
@@ -68,7 +65,7 @@ export function AuthenticatorSettings({ account, onAccount }: { account: Account
     try {
       const response: { secret: string; uri: string } = await (await authAction('mfa/setup')).json()
       let qr: string | undefined
-      try { qr = await (await import('qrcode')).toDataURL(response.uri, { width: 196, margin: 2 }) }
+      try { qr = await (await import('qrcode')).toDataURL(response.uri, { scale: 6, margin: 4 }) }
       catch { /* The manual setup key is available. */ }
       setSetup({ secret: response.secret, qr })
     } catch (failure) {
@@ -110,7 +107,7 @@ export function AuthenticatorSettings({ account, onAccount }: { account: Account
     </> : setup || disabling ? <form key={disabling ? 'disable' : 'enable'} className="account-form" onSubmit={save}>
       {setup && <>
         <p>Scan this QR code in your authenticator app, or enter the setup key manually.</p>
-        {setup.qr && <img className="mfa-qr" src={setup.qr} width={196} height={196} alt="Authenticator setup QR code"/>}
+        {setup.qr && <img className="mfa-qr" src={setup.qr} width={240} height={240} alt="Authenticator setup QR code"/>}
         <code className="mfa-setup-key">{setup.secret}</code>
       </>}
       {disabling && <p>Enter a fresh code to turn off your authenticator.</p>}
@@ -119,10 +116,10 @@ export function AuthenticatorSettings({ account, onAccount }: { account: Account
       <button type="button" className="text-button" disabled={busy}
         onClick={() => { setSetup(undefined); setDisabling(false); setError('') }}>Cancel</button>
     </form> : account.mfaEnabled ? <>
-      <p>Authenticator enabled for new browsers and checkout.</p>
+      <p>Authenticator enabled for sign-in on unremembered browsers.</p>
       <button className="button secondary" type="button" onClick={() => setDisabling(true)}>Turn off two-step verification</button>
     </> : <>
-      <p>Use an authenticator app to protect sign-ins and orders.</p>
+      <p>Use an authenticator app to protect sign-ins.</p>
       <button className="button secondary" type="button" disabled={busy} onClick={() => void startSetup()}>
         {busy ? 'Opening setup…' : 'Set up authenticator'}
       </button>

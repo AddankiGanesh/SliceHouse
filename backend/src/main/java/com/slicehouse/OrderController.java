@@ -36,7 +36,6 @@ class OrderController {
 
     @PostMapping
     ResponseEntity<?> place(Authentication user, @RequestHeader("Idempotency-Key") UUID key,
-                            @RequestHeader(value = "X-Authenticator-Code", required = false) String code,
                             @Valid @RequestBody Checkout checkout) {
         var address = addresses.validate(checkout.address());
         if (!address.errors().isEmpty()) {
@@ -44,7 +43,7 @@ class OrderController {
                     "message", "Check the highlighted delivery details.",
                     "fields", address.errors()));
         }
-        var order = orders.place(user.getName(), key, checkout, address.address(), code);
+        var order = orders.place(user.getName(), key, checkout, address.address());
         return ResponseEntity.status(order.replayed() ? HttpStatus.OK : HttpStatus.CREATED).body(order.receipt());
     }
 

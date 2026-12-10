@@ -26,18 +26,16 @@ class OrderService {
     private final OrderCatalog catalog;
     private final ObjectMapper mapper;
     private final AuthRateLimits limits;
-    private final TwoFactorService twoFactor;
 
-    OrderService(JdbcTemplate database, OrderCatalog catalog, ObjectMapper mapper, AuthRateLimits limits, TwoFactorService twoFactor) {
+    OrderService(JdbcTemplate database, OrderCatalog catalog, ObjectMapper mapper, AuthRateLimits limits) {
         this.database = database;
         this.catalog = catalog;
         this.mapper = mapper;
         this.limits = limits;
-        this.twoFactor = twoFactor;
     }
 
     @Transactional
-    Placement place(String email, UUID key, OrderController.Checkout checkout, OrderController.Address address, String code) {
+    Placement place(String email, UUID key, OrderController.Checkout checkout, OrderController.Address address) {
         // Serialize submissions for this customer so a concurrent retry sees the committed order.
         long customer = customer(email, true);
         String requestHash = fingerprint(checkout);
@@ -59,7 +57,6 @@ class OrderService {
         }).toList();
         long subtotal = items.stream().mapToLong(line -> line.unitPaise * line.quantity).sum();
         long tax = catalog.tax(subtotal);
-        twoFactor.checkout(customer, code);
         limits.check("order", Long.toString(customer), 20);
         String orderNumber = UUID.randomUUID().toString();
         var created = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
