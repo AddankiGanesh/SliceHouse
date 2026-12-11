@@ -17,6 +17,7 @@ import org.springframework.security.web.authentication.logout.HttpStatusReturnin
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 
 @Configuration
@@ -58,6 +59,8 @@ class SecurityConfig {
                 .requestCache(cache -> cache.disable())
                 .addFilterBefore(customers.revokeChangedPasswords(), CsrfFilter.class)
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/images/**",
+                                "/google-logo.svg").permitAll()
                         .requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/auth/register",
                                 "/api/auth/verify", "/api/auth/providers", "/api/auth/google/start",
                                 "/api/auth/password/forgot", "/api/auth/password/reset", "/api/auth/mfa/status",
