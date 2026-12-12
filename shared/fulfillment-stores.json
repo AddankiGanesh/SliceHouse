@@ -1,0 +1,7 @@
+{
+  "vijayawada": { "name": "Slice House Vijayawada", "street": "Demo location · MG Road, Benz Circle", "city": "Vijayawada", "pin": "520010" },
+  "hyderabad": { "name": "Slice House Hyderabad", "street": "Demo location · Road No. 36, Jubilee Hills", "city": "Hyderabad", "pin": "500033" },
+  "bengaluru": { "name": "Slice House Bengaluru", "street": "Demo location · 100 Feet Road, Indiranagar", "city": "Bengaluru", "pin": "560038" },
+  "pune": { "name": "Slice House Pune", "street": "Demo location · North Main Road, Koregaon Park", "city": "Pune", "pin": "411001" },
+  "chennai": { "name": "Slice House Chennai", "street": "Demo location · Second Avenue, Anna Nagar", "city": "Chennai", "pin": "600040" }
+}

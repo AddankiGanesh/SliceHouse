@@ -120,6 +120,53 @@ class OrdersIntegrationTest {
     }
 
     @Test
+    void scopesSavedAddressesToTheirOwnersAndPricesNewMenuItems() throws Exception {
+        String entry = """
+                {"label":"Home","address":{"name":"Test Customer","phone":"9000000000",
+                    "street":"10 Example Lane","city":"Hyderabad","pin":"500001"}}
+                """;
+        mvc.perform(post("/api/addresses").with(user(ALICE).roles("CUSTOMER"))
+                        .contentType("application/json").content(entry))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/addresses").with(user(ALICE).roles("CUSTOMER")).with(csrf().asHeader())
+                        .contentType("application/json").content(entry))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.label").value("Home"));
+        String addressId = database.queryForObject("SELECT id FROM customer_address", UUID.class).toString();
+        mvc.perform(get("/api/addresses").with(user(BOB).roles("CUSTOMER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+        String checkout = """
+                {"items":[{"id":"pizza-fries-meal","quantity":1,"unitPaise":1},{"id":"garlic-dip","quantity":1}],
+                 "payment":"DELIVERY","fulfillment":"DELIVERY","savedAddressId":"%s"}
+                """.formatted(addressId);
+        mvc.perform(post("/api/orders").with(user(BOB).roles("CUSTOMER")).with(csrf().asHeader())
+                        .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json").content(checkout))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf().asHeader())
+                        .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json").content(checkout))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.subtotalPaise").value(43400))
+                .andExpect(jsonPath("$.destination.street").value("10 Example Lane"));
+    }
+
+    @Test
+    void requiresKnownDineInBranchAndReturnsItInOrderHistory() throws Exception {
+        String checkout = """
+                {"items":[{"id":"margherita","quantity":1}],
+                 "payment":"AT_STORE","fulfillment":"DINE_IN","storeId":"bengaluru"}
+                """;
+        mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf().asHeader())
+                        .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json")
+                        .content(checkout.replace("bengaluru", "unknown")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf().asHeader())
+                        .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json").content(checkout))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.destination.city").value("Bengaluru"));
+        mvc.perform(get("/api/orders").with(user(ALICE).roles("CUSTOMER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.orders[0].destination.storeId").value("bengaluru"))
+                .andExpect(jsonPath("$.orders[0].payment").value("AT_STORE"));
+    }
+
+    @Test
     void retriesPlaceOneOrderAndOneConfirmation() throws Exception {
         var key = UUID.randomUUID();
         String receipt = mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf().asHeader())

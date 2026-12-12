@@ -1,5 +1,6 @@
 package com.slicehouse;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -27,23 +28,15 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/orders")
 class OrderController {
     private final OrderService orders;
-    private final CheckoutAddress addresses;
 
-    OrderController(OrderService orders, CheckoutAddress addresses) {
+    OrderController(OrderService orders) {
         this.orders = orders;
-        this.addresses = addresses;
     }
 
     @PostMapping
     ResponseEntity<?> place(Authentication user, @RequestHeader("Idempotency-Key") UUID key,
                             @Valid @RequestBody Checkout checkout) {
-        var address = addresses.validate(checkout.address());
-        if (!address.errors().isEmpty()) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "message", "Check the highlighted delivery details.",
-                    "fields", address.errors()));
-        }
-        var order = orders.place(user.getName(), key, checkout, address.address());
+        var order = orders.place(user.getName(), key, checkout);
         return ResponseEntity.status(order.replayed() ? HttpStatus.OK : HttpStatus.CREATED).body(order.receipt());
     }
 
@@ -63,12 +56,21 @@ class OrderController {
         return ResponseEntity.status(exception.getStatusCode()).body(Map.of("message", exception.getReason()));
     }
 
+    @ExceptionHandler(CheckoutAddress.InvalidAddress.class)
+    ResponseEntity<?> invalidAddress(CheckoutAddress.InvalidAddress error) {
+        return ResponseEntity.badRequest().body(Map.of("message", error.getMessage(), "fields", error.fields));
+    }
+
     record Checkout(@NotNull @Size(min = 1, max = 50) List<@NotNull @Valid Item> items,
-                    @NotNull @Valid Address address, @NotNull Payment payment) {}
+                    @Valid Address address, @NotNull Payment payment,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) Fulfillment fulfillment,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 40) String storeId,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) UUID savedAddressId) {}
 
     record Item(@NotBlank @Size(max = 600) String id, @Min(1) @Max(99) int quantity) {}
 
     record Address(String name, String phone, String street, String city, String pin) {}
 
-    enum Payment { DELIVERY, DEMO }
+    enum Payment { DELIVERY, AT_STORE, DEMO }
+    enum Fulfillment { DELIVERY, DINE_IN }
 }

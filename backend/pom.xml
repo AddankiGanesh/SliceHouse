@@ -35,6 +35,7 @@
                 <includes>
                     <include>order-catalog.json</include>
                     <include>checkout-address.json</include>
+                    <include>fulfillment-stores.json</include>
                 </includes>
             </resource>
         </resources>

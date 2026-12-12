@@ -25,6 +25,10 @@ class OrderCatalog {
         if (menuPizza != null) {
             return new PricedPizza(menuPizza.name, "10-inch crust", menuPizza.price * 100);
         }
+        Extra extra = catalog.extras.get(id);
+        if (extra != null) {
+            return new PricedPizza(extra.name, extra.description, extra.price * 100);
+        }
 
         String[] parts = id.split(":", -1);
         if (parts.length != 4 || !parts[0].equals("custom")) throw invalidPizza();
@@ -58,7 +62,8 @@ class OrderCatalog {
 
     record PricedPizza(String name, String description, long unitPaise) {}
     private record Entry(String name, int price) {}
+    private record Extra(String name, String description, int price) {}
     private record Size(String name, int extra) {}
-    private record Catalog(Map<String, Entry> menu, Map<String, Entry> toppings, Map<String, Entry> crusts,
+    private record Catalog(Map<String, Entry> menu, Map<String, Extra> extras, Map<String, Entry> toppings, Map<String, Entry> crusts,
                            Map<String, Size> sizes, int taxPercent) {}
 }

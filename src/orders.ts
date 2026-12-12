@@ -6,17 +6,22 @@ type OrderItem = { name: string; description: string; quantity: number; unitPais
 export type Order = {
   orderNumber: string
   placedAt: string
-  payment: 'DELIVERY' | 'DEMO'
+  payment: 'DELIVERY' | 'AT_STORE' | 'DEMO'
   subtotalPaise: number
   taxPaise: number
   totalPaise: number
   items: OrderItem[]
+  destination?: { mode: 'DELIVERY' | 'DINE_IN'; storeId: string | null; name: string; street: string; city: string; pin: string }
 }
+export type OrderLocation =
+  | { fulfillment?: 'DELIVERY'; address: Address; savedAddressId?: never }
+  | { fulfillment: 'DELIVERY'; savedAddressId: string; address?: never }
+  | { fulfillment: 'DINE_IN'; storeId: string }
+
 type Checkout = {
   items: { id: string; quantity: number }[]
-  address: Address
   payment: Order['payment']
-}
+} & OrderLocation
 
 export class OrderApiError extends Error {
   readonly status: number
@@ -28,7 +33,7 @@ export class OrderApiError extends Error {
   }
 }
 
-async function orderResponse<T>(response: Response): Promise<T> {
+export async function orderResponse<T>(response: Response): Promise<T> {
   const body = await response.json().catch(() => null)
   if (response.ok && body) return body as T
   const hint = response.status === 401 ? 'Please sign in again.'

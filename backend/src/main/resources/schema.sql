@@ -25,6 +25,22 @@ CREATE TABLE IF NOT EXISTS customer_order (
 );
 CREATE INDEX IF NOT EXISTS customer_order_history ON customer_order(customer_id, id DESC);
 
+ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS fulfillment VARCHAR(12) NOT NULL DEFAULT 'DELIVERY';
+ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS store_id VARCHAR(40);
+
+CREATE TABLE IF NOT EXISTS customer_address (
+    id VARCHAR(36) PRIMARY KEY,
+    customer_id BIGINT NOT NULL REFERENCES customer_account(id) ON DELETE CASCADE,
+    label VARCHAR(40) NOT NULL,
+    recipient_name VARCHAR(100) NOT NULL,
+    phone VARCHAR(24) NOT NULL,
+    street VARCHAR(240) NOT NULL,
+    city VARCHAR(100) NOT NULL,
+    pin VARCHAR(6) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS customer_address_owner ON customer_address(customer_id, created_at, id);
+
 CREATE TABLE IF NOT EXISTS order_line (
     order_id BIGINT NOT NULL REFERENCES customer_order(id),
     line_number INTEGER NOT NULL,

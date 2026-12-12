@@ -65,7 +65,7 @@ class SecurityConfig {
                                 "/api/auth/verify", "/api/auth/providers", "/api/auth/google/start",
                                 "/api/auth/password/forgot", "/api/auth/password/reset", "/api/auth/mfa/status",
                                 "/api/auth/mfa/verify", "/api/auth/mfa/cancel", "/error").permitAll()
-                        .requestMatchers("/api/orders", "/api/orders/**").hasRole("CUSTOMER")
+                        .requestMatchers("/api/orders", "/api/orders/**", "/api/addresses").hasRole("CUSTOMER")
                         .anyRequest().authenticated())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(
                         (request, response, exception) -> response.setStatus(HttpServletResponse.SC_UNAUTHORIZED)))

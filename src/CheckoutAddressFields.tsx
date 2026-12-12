@@ -5,17 +5,18 @@ const autocomplete: Record<AddressField, string> = {
   name: 'name', phone: 'tel', street: 'street-address', city: 'address-level2', pin: 'postal-code',
 }
 
-export default function CheckoutAddressFields({ address, errors, disabled, onChange, onBlur }: {
+export default function CheckoutAddressFields({ address, errors, disabled, onChange, onBlur, idPrefix = 'delivery' }: {
   address: Address
   errors: AddressErrors
   disabled: boolean
   onChange: (field: AddressField, value: string) => void
   onBlur: (field: AddressField, value: string) => void
+  idPrefix?: string
 }) {
   return <fieldset disabled={disabled}><legend>Delivery address</legend>
     {addressFields.map(field => {
       const error = errors[field]
-      const id = 'delivery-' + field
+      const id = idPrefix + '-' + field
       return <label key={field} htmlFor={id}>
         {addressRules[field].label}
         <input id={id} name={field} required type={field === 'phone' ? 'tel' : 'text'}

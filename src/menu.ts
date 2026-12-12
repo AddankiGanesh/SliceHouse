@@ -33,6 +33,33 @@ export const toppings = [
 export type Topping = (typeof toppings)[number]
 export type SolidTopping = Exclude<Topping, { id: 'mozzarella' | 'cheddar' }>
 export type Pizza = (typeof menu)[number]
+export const menuCategories = [
+  ['all', 'All items', 'margherita'], ['veg', 'Veg pizzas', 'garden'], ['meat', 'Non-veg pizzas', 'tandoori'],
+  ['burger', 'Burger pizzas', 'burger-veggie'], ['mini', 'Mini pizzas', 'mini-corn'], ['bread', 'Garlic breads', 'garlic-bread'],
+  ['dips', 'Dips', 'garlic-dip'], ['tacos', 'Tacos', 'paneer-tacos'], ['parcels', 'Stuffed parcels', 'cheese-parcels'],
+  ['fries', 'Fries & wedges', 'french-fries'], ['desserts', 'Desserts', 'lava-cake'], ['drinks', 'Beverages', 'lime-soda'],
+  ['combos', 'Combos & offers', 'mini-meal-cola'],
+] as const
+export type MenuCategory = typeof menuCategories[number][0]
+
+type Extra = { name: string; price: number; description: string; category: string; dietary: string; tile: number; sheet?: string; includes?: string[] }
+const extras: Record<string, Extra> = catalog.extras
+const individualPrices = new Map([...menu.map(item => [item.id, item.price] as const),
+  ...Object.entries(extras).map(([id, item]) => [id, item.price] as const)])
+
+export type MenuItem = {
+  id: string; name: string; price: number; detail: string; dietary: Dietary; category: MenuCategory
+  tint: string; individualTotal?: number
+}
+export const fullMenu: MenuItem[] = [
+  ...menu.map(pizza => ({ ...pizza, category: pizza.dietary })),
+  ...Object.entries(extras).map(([id, item]): MenuItem => ({
+    id, name: item.name, price: item.price, detail: item.description, dietary: item.dietary as Dietary,
+    category: item.category as MenuCategory, tint: 'honey',
+    individualTotal: item.includes?.reduce((sum, entry) => sum + (individualPrices.get(entry) ?? 0), 0),
+  })),
+]
+export const productTiles = new Map(Object.entries(extras).map(([id, { tile, sheet = 'food' }]) => [id, { tile, sheet }]))
 export const sizes = Object.entries(catalog.sizes).map(([inches, size]) => ({ inches: Number(inches), ...size }))
 export const crusts = Object.entries(catalog.crusts).map(([image, crust]) => ({ image, ...crust }))
 export const basePrice = catalog.crusts['crust-hand'].price

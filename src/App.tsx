@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react'
-import { asset, crusts, menu, money, sizes, taxRate, toppingPhoto, toppings } from './menu'
-import type { Dietary, Pizza, Topping } from './menu'
+import { asset, crusts, fullMenu, menuCategories, money, productTiles, sizes, taxRate, toppingPhoto, toppings } from './menu'
+import type { Dietary, MenuCategory, Topping } from './menu'
 import ToppingLayer from './ToppingLayer'
 import AccountForm from './AccountForm'
 import OrderHistory from './OrderHistory'
 import { OrderApiError, submitOrder } from './orders'
-import type { Order } from './orders'
+import type { Order, OrderLocation } from './orders'
 import CheckoutAddressFields from './CheckoutAddressFields'
 import { addressError, addressFields, readCheckoutAddress, validateAddress } from './checkoutAddress'
 import type { Address, AddressErrors, AddressField } from './checkoutAddress'
@@ -16,12 +16,15 @@ import GoogleSignIn from './GoogleSignIn'
 import { AuthenticatorSettings } from './TwoFactor'
 import { ResetPassword, resetLinkPrefix } from './PasswordRecovery'
 import type { Account } from './auth'
+import LocationPicker, { AddressChoices, ModeSwitch, SavedAddressForm, StorePicker } from './LocationPicker'
+import { addressLine, demoAddress, emptyAddress, saveAddress, stores, useAddressBook } from './fulfillment'
+import type { AddressBook, Fulfillment } from './fulfillment'
+import KitchenStory from './KitchenStory'
 import './App.css'
 
 type Line = { id: string; name: string; price: number; qty: number; description?: string; image: string }
-const emptyAddress: Address = { name: '', phone: '', street: '', city: '', pin: '' }
-const demoAddress: Address = { name: 'Demo Customer', phone: '9000000000', street: '10 Sample Lane', city: 'Hyderabad', pin: '500001' }
 const storageKey = 'slice-house-cart-v1'
+const startingBuilderPrice = Math.min(...crusts.map(crust => crust.price)) + Math.min(...sizes.map(size => size.extra))
 
 
 function savedCart(): Line[] {
@@ -46,6 +49,11 @@ function Icon({ name, size = 24 }: { name: string; size?: number }) {
     close: <path d="m6 6 12 12M18 6 6 18"/>,
     leaf: <><path d="M20 4c0 12-5 15-11 14-3.7-.6-5-4.6-2.5-7.5C9 7.6 12.5 8 20 4Z"/><path d="M4 20c3.5-4 6-6 11-8"/></>,
     check: <path d="m5 12 4 4L19 6"/>,
+    arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
+    search: <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></>,
+    receipt: <><path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21V3Z"/><path d="M9 8h6m-6 4h6"/></>,
+    shield: <><path d="M12 22c4.5-2.2 7-5.5 7-10V5l-7-3-7 3v7c0 4.5 2.5 7.8 7 10Z"/><path d="m9 12 2 2 4-4"/></>,
+    pin: <><path d="M19 10c0 5-7 10-7 10s-7-5-7-10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.3"/></>,
   }
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>
 }
@@ -65,14 +73,13 @@ function Hero() {
   return <section className="hero" id="top" ref={section}>
     <div className="wrap hero-grid">
       <motion.div className="hero-copy" initial={reduced ? false : { opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .55 }}>
-        <div className="eyebrow"><span/> THE PIZZA BAR</div>
-        <h1>GOOD PIZZA.<br/><em>YOUR WAY.</em></h1>
-        <p>From the classics to your own creation. Pick a pizza, pile on the toppings, and make it yours.</p>
+        <div className="eyebrow"><span/> SLICE HOUSE PIZZA</div>
+        <h1>Pizza night.<br/><em>Sorted.</em></h1>
+        <p>Order a house pizza, add something on the side, and finish with dessert. For delivery or at a Slice House table.</p>
         <div className="hero-actions">
-          <a className="button primary" href="#menu">Explore the menu</a>
+          <a className="button primary" href="#menu">Order now <Icon name="arrow" size={19}/></a>
           <a className="button secondary" href="#builder">Build your pizza</a>
         </div>
-        <a className="scroll-link" href="#menu">Scroll to explore the layers</a>
       </motion.div>
       <motion.div className="hero-figure" style={reduced ? {} : { y: figureY }} role="img" aria-label="Pizza toppings separating into layers as you scroll">
         <span className="hero-ring ring-one"/><span className="hero-ring ring-two"/>
@@ -84,7 +91,6 @@ function Hero() {
               <HeroTopping key={id} topping={topping} progress={stretch} reduced={reduced} level={index}/> : null
           })}
         </div>
-        <p className="hero-caption">THE DOUBLE PEPPERONI</p>
       </motion.div>
     </div>
   </section>
@@ -109,33 +115,55 @@ function Quantity({ qty, name, onChange }: { qty: number; name: string; onChange
   </div>
 }
 
-function Menu({ items, change }: { items: Line[]; change: (line: Line, delta: number) => void }) {
-  const [filter, setFilter] = useState<'all' | Dietary>('all')
-  const reduced = useReducedMotion()
-  const displayed = menu.filter((pizza) => filter === 'all' || pizza.dietary === filter)
+function ProductPhoto({ image }: { image: string }) {
+  const photo = productTiles.get(image)
+  if (!photo) return <img src={asset(image)} alt="" loading="lazy"/>
+  const { tile, sheet } = photo
+  const columns = sheet === 'specials' ? 2 : sheet === 'combos' ? 3 : 4
+  const rows = sheet === 'combos' || sheet === 'specials' ? 2 : sheet === 'food' ? 3 : 4
+  return <span aria-hidden="true" className="product-photo"
+    style={{ backgroundImage: 'url(' + asset('menu-' + sheet) + ')', backgroundSize: columns * 100 + '% ' + rows * 100 + '%',
+      backgroundPosition: (tile % columns) * 100 / (columns - 1) + '% ' + Math.floor(tile / columns) * 100 / (rows - 1) + '%' }}/>
+}
+
+function Menu({ items, change, category, selectCategory }: {
+  items: Line[]; change: (line: Line, delta: number) => void;
+  category: MenuCategory; selectCategory: (category: MenuCategory) => void
+}) {
+  const displayed = fullMenu.filter(item => category === 'all' || item.category === category)
+  const categoryName = menuCategories.find(([key]) => key === category)?.[1]
   return <section className="menu-section section" id="menu">
     <div className="wrap">
       <div className="section-heading menu-heading">
-        <div><div className="eyebrow"><span/> THE MENU</div><h2>Meet the pies.</h2><p>Seven house favorites, all on a 10-inch crust.</p></div>
-        <div className="filter" aria-label="Filter menu">
-          {([['all', 'All pizzas'], ['veg', 'Veg'], ['meat', 'Non-veg']] as const).map(([key, label]) =>
-            <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
-        </div>
+        <div><div className="eyebrow"><span/> SLICE HOUSE MENU</div><h2>What are you craving?</h2><p>Pizza, sides, desserts, drinks, and meals to share.</p></div>
+        <a className="menu-builder-link" href="#builder">
+          <span><strong>Build your own</strong><small>From {money(startingBuilderPrice)}</small></span><Icon name="arrow" size={20}/>
+        </a>
       </div>
+      <div className="menu-categories" role="group" aria-label="Menu categories">
+        {menuCategories.map(([key, label, image]) => <button key={key} type="button" aria-pressed={category === key}
+          onClick={() => selectCategory(key)}><span className="menu-category-photo"><ProductPhoto image={image}/></span>{label}</button>)}
+      </div>
+      <p className="menu-results" role="status"><strong>{categoryName}</strong><span>{displayed.length} items</span></p>
       <div className="menu-grid">
-        {displayed.map((pizza: Pizza) => {
+        {displayed.map(pizza => {
           const qty = items.find((item) => item.id === pizza.id)?.qty ?? 0
           const line = { id: pizza.id, name: pizza.name, price: pizza.price, qty: 1, image: pizza.id }
-          return <motion.article className="pizza-card" key={pizza.id} initial={reduced ? false : { opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: .2 }} transition={{ duration: .32 }}>
-            <div className={'pizza-photo ' + pizza.tint}><DietMark diet={pizza.dietary}/><img src={asset(pizza.id)} alt="" loading="lazy"/></div>
+          return <article className="pizza-card" key={pizza.id}>
+            <div className={'pizza-photo ' + pizza.tint}><DietMark diet={pizza.dietary}/><ProductPhoto image={pizza.id}/></div>
             <div className="pizza-card-body">
               <h3>{pizza.name}</h3><p>{pizza.detail}</p>
-              <div className="card-bottom"><strong>{money(pizza.price)}</strong>
+              <div className="card-bottom"><div className={pizza.category === 'combos' ? 'combo-price' : undefined}>
+                {pizza.individualTotal !== undefined && pizza.individualTotal > pizza.price &&
+                  <s aria-label={'Items separately ' + money(pizza.individualTotal)}>{money(pizza.individualTotal)}</s>}
+                <strong aria-label={pizza.category === 'combos' ? 'Offer price ' + money(pizza.price) : undefined}>{money(pizza.price)}</strong>
+                {pizza.individualTotal !== undefined && pizza.individualTotal > pizza.price &&
+                  <small className="menu-savings">Offer price · Save {money(pizza.individualTotal - pizza.price)}</small>}</div>
                 {qty ? <Quantity qty={qty} name={pizza.name} onChange={(delta) => change(line, delta)}/> :
                   <button className="add-button" onClick={() => change(line, 1)} aria-label={'Add ' + pizza.name + ' to cart'}>Add <Icon name="plus" size={17}/></button>}
               </div>
             </div>
-          </motion.article>
+          </article>
         })}
       </div>
     </div>
@@ -220,9 +248,11 @@ function Builder({ add }: { add: (line: Line, delta: number) => void }) {
   </section>
 }
 
-function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
+function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onViewOrders, book, mode, onMode,
+  storeId, onStore }: {
   items: Line[]; onClose: () => void; change: (line: Line, delta: number) => void; clear: () => void
-  googleEnabled: boolean; googleResult?: string
+  googleEnabled: boolean; googleResult?: string; onViewOrders: () => void;
+  book: AddressBook; mode: Fulfillment; onMode: (mode: Fulfillment) => void; storeId: string; onStore: (id: string) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [step, setStep] = useState<'cart' | 'authenticate' | 'checkout' | 'success'>(googleResult && googleResult !== 'success' && items.length ? 'authenticate' : 'cart')
@@ -231,14 +261,19 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
   const [checkoutError, setCheckoutError] = useState('')
   const [address, setAddress] = useState<Address>(emptyAddress)
   const [addressErrors, setAddressErrors] = useState<AddressErrors>({})
-  const [addressChoice, setAddressChoice] = useState('manual')
-  const [payment, setPayment] = useState<Order['payment']>('DELIVERY')
+  const [addressChoice, setAddressChoice] = useState<string | null>(null)
+  const [storeAddress, setStoreAddress] = useState(false)
+  const [simulatePayment, setSimulatePayment] = useState(false)
   const [order, setOrder] = useState<Order>()
   const attempt = useRef<{ body: string; key: string } | undefined>(undefined)
   const submitting = useRef(false)
   const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0)
   const tax = Math.round(subtotal * taxRate * 100) / 100
   const total = subtotal + tax
+  const choice = addressChoice ?? book.selected?.id ?? 'manual'
+  const savedAddress = book.entries?.find(entry => entry.id === choice)
+  const payment = simulatePayment ? 'DEMO' : mode === 'DINE_IN' ? 'AT_STORE' : 'DELIVERY'
+  const loadAddresses = book.load
 
   useEffect(() => {
     const element = dialog.current
@@ -253,6 +288,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
     let active = true
       void currentAccount().then(account => {
         if (active) {
+          void loadAddresses(account)
           setStep(account ? 'checkout' : 'authenticate')
         }
       }).catch((failure: Error) => {
@@ -261,7 +297,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
         if (active) setCheckoutBusy(false)
       })
     return () => { active = false }
-  }, [resumeGoogleCheckout])
+  }, [resumeGoogleCheckout, loadAddresses])
 
   function showAddressErrors(errors: AddressErrors) {
     setAddressErrors(errors)
@@ -280,6 +316,15 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
   function submitCheckout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submitting.current) return
+    if (mode === 'DINE_IN') {
+      if (storeId) void proceed({ fulfillment: 'DINE_IN', storeId })
+      else setCheckoutError('Choose the restaurant where you’ll dine in.')
+      return
+    }
+    if (savedAddress) {
+      void proceed({ fulfillment: 'DELIVERY', savedAddressId: savedAddress.id })
+      return
+    }
     const input = readCheckoutAddress(event.currentTarget)
     const errors = validateAddress(input)
     setAddress(input)
@@ -288,10 +333,15 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
       setCheckoutError('Check the highlighted delivery details.')
       return
     }
-    void proceed(input)
+    const label = storeAddress && choice !== 'demo' ? String(new FormData(event.currentTarget).get('address-label') ?? '').trim() : ''
+    if (storeAddress && choice !== 'demo' && !label) {
+      setCheckoutError('Enter a label for this address.')
+      return
+    }
+    void proceed({ address: input }, label)
   }
 
-  async function proceed(deliveryAddress?: Address) {
+  async function proceed(location?: OrderLocation, label?: string) {
     if (!items.length || submitting.current) return
     submitting.current = true
     setCheckoutBusy(true)
@@ -299,17 +349,25 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
     try {
       const account = await currentAccount()
       if (!account) {
+        void book.load(null)
         setStep('authenticate')
-      } else if (deliveryAddress) {
+      } else if (location) {
+        if (label && 'address' in location && location.address) {
+          const saved = await saveAddress(label, location.address)
+          book.add(saved)
+          setAddressChoice(null)
+          location = { fulfillment: 'DELIVERY', savedAddressId: saved.id }
+        }
         const receipt = await submitOrder({
           items: items.map(({ id, qty }) => ({ id, quantity: qty })),
-          address: deliveryAddress,
+          ...location,
           payment,
         }, attempt.current, value => { attempt.current = value })
         setOrder(receipt)
         clear()
         setStep('success')
       } else {
+        void book.load(account)
         setStep('checkout')
       }
     } catch (failure) {
@@ -332,46 +390,66 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult }: {
       <div className="drawer-head"><h2 id="cart-title">{step === 'cart' ? 'Your cart' : step === 'checkout' ? 'Checkout' : step === 'authenticate' ? 'Account' : 'Order confirmed'}</h2><button className="icon-button" onClick={onClose} disabled={checkoutBusy} aria-label="Close cart"><Icon name="close"/></button></div>
       {step === 'cart' && (items.length ? <>
         <ul className="cart-list">{items.map((item) => <li key={item.id} className="cart-line">
-          <img src={asset(item.image === 'dough' ? 'sauced-pizza' : item.image)} alt=""/>
+          <ProductPhoto image={item.image === 'dough' ? 'sauced-pizza' : item.image}/>
           <div><strong>{item.name}</strong>{item.id.startsWith('custom:') && <small>Tomato sauce included</small>}
             {item.description && item.description !== 'Plain 10-inch crust' && <small>{item.description}</small>}
             <Quantity qty={item.qty} name={item.name} onChange={(delta) => change(item, delta)}/></div>
           <strong>{money(item.price * item.qty)}</strong>
         </li>)}</ul>
         <div className="drawer-footer"><Totals subtotal={subtotal} tax={tax} total={total}/>{checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}<button className="button primary wide" disabled={checkoutBusy} onClick={() => void proceed()}>{checkoutBusy ? 'Please wait…' : 'Continue to checkout'}</button></div>
-      </> : <div className="empty-cart"><Icon name="bag" size={42}/><p>Your cart is empty.</p><a href="#menu" className="button primary" onClick={onClose}>Browse pizzas</a></div>)}
+      </> : <div className="empty-cart"><Icon name="bag" size={42}/><p>Your cart is empty.</p><a href="#menu" className="button primary" onClick={onClose}>Browse the menu</a></div>)}
       {step === 'authenticate' && <>
         {googleNotice(googleResult) && <p className="account-notice account-error" role="alert">{googleNotice(googleResult)}</p>}
         <AccountForm googleEnabled={googleEnabled} destination="checkout" initialMfa={googleResult === 'mfa-required'}
-          onBack={() => setStep('cart')} onAccount={() => setStep('checkout')}/>
+          onBack={() => setStep('cart')} onAccount={account => { void book.load(account); setStep('checkout') }}/>
       </>}
       {step === 'checkout' && <form className="checkout" noValidate onSubmit={submitCheckout}>
         <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => setStep('cart')}>Back to cart</button>
-        <p className="demo-note">Orders are saved. Online payment is simulated.</p>
-        <label className="address-choice">Address option
-          <select value={addressChoice} disabled={checkoutBusy} onChange={(event) => {
+        <p className="demo-note">Demo checkout. Orders are saved and online payments are simulated.</p>
+        <ModeSwitch mode={mode} disabled={checkoutBusy} onChange={next => { onMode(next); setCheckoutError('') }}/>
+        {mode === 'DINE_IN' ? <StorePicker selected={storeId} onChange={onStore} disabled={checkoutBusy}/> : <>
+          <label className="address-choice">Delivery address
+          <select value={choice} disabled={checkoutBusy} onChange={(event) => {
             const choice = event.target.value
             setAddressChoice(choice)
             setAddress(choice === 'demo' ? demoAddress : emptyAddress)
             setAddressErrors({})
             setCheckoutError('')
+            if (choice !== 'manual' && choice !== 'demo') book.select(choice)
           }}>
-            <option value="manual">Enter a delivery address</option>
+            {book.entries?.map(entry => <option key={entry.id} value={entry.id}>{entry.label} · {entry.address.city}</option>)}
+            <option value="manual">Add a new address</option>
             <option value="demo">Use sample address</option>
           </select>
         </label>
-        <CheckoutAddressFields address={address} errors={addressErrors} disabled={checkoutBusy} onChange={updateAddress}
-          onBlur={(field, value) => setAddressErrors(current => ({ ...current, [field]: addressError(field, value) }))}/>
-        <label className="payment-label">Payment method<select value={payment} disabled={checkoutBusy} onChange={(event) => setPayment(event.target.value === 'DEMO' ? 'DEMO' : 'DELIVERY')}><option value="DELIVERY">Pay on delivery</option><option value="DEMO">Simulated online payment</option></select></label>
+          {book.error && <p className="account-error" role="alert">{book.error} You can still enter an address.</p>}
+          {savedAddress ? <p className="checkout-address-summary"><strong>{savedAddress.address.name}</strong><br/>
+            {addressLine(savedAddress.address)}<br/>{savedAddress.address.phone}</p> : <>
+            <CheckoutAddressFields address={address} errors={addressErrors} disabled={checkoutBusy} onChange={updateAddress}
+              onBlur={(field, value) => setAddressErrors(current => ({ ...current, [field]: addressError(field, value) }))}/>
+            {choice !== 'demo' && <div className="checkout-save-address">
+              <label><input type="checkbox" checked={storeAddress} disabled={checkoutBusy}
+                onChange={event => setStoreAddress(event.target.checked)}/> Save this address to my account</label>
+              {storeAddress && <label>Address label<input name="address-label" maxLength={40} defaultValue="Home" disabled={checkoutBusy}/></label>}
+            </div>}
+          </>}
+        </>}
+        <label className="payment-label">Payment method<select value={simulatePayment ? 'demo' : 'offline'} disabled={checkoutBusy}
+          onChange={event => setSimulatePayment(event.target.value === 'demo')}>
+          <option value="offline">{mode === 'DINE_IN' ? 'Pay at the restaurant' : 'Pay on delivery'}</option>
+          <option value="demo">Simulated online payment</option>
+        </select></label>
         <Totals subtotal={subtotal} tax={tax} total={total}/>
         {checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}
         <button className="button primary wide" type="submit" disabled={checkoutBusy}>{checkoutBusy ? 'Please wait…' : payment === 'DEMO' ? 'Simulate payment & place order' : 'Place order'}</button>
       </form>}
-      {step === 'success' && order && <div className="empty-cart order-success" role="status">
-        <div className="success-icon"><Icon name="check" size={36}/></div><p>Thanks, {address.name.trim()}!</p>
+      {step === 'success' && order && <div className="empty-cart order-success">
+        <div className="success-icon"><Icon name="check" size={36}/></div><p role="status">Thanks for ordering!</p>
         <small className="order-reference">Order {order.orderNumber}</small>
+        {order.destination && <small>{order.destination.mode === 'DINE_IN' ? 'Dine-in · ' + order.destination.name : 'Delivery'}<br/>{addressLine(order.destination)}</small>}
         <Totals subtotal={order.subtotalPaise / 100} tax={order.taxPaise / 100} total={order.totalPaise / 100}/>
-        <a className="button primary" href="#menu" onClick={onClose}>Back to menu</a>
+        <button type="button" className="button primary" onClick={onViewOrders}>View my orders</button>
+        <a className="button secondary" href="#menu" onClick={onClose}>Back to menu</a>
       </div>}
     </div>
   </dialog>
@@ -381,16 +459,33 @@ function Totals({ subtotal, tax, total }: { subtotal: number; tax: number; total
   return <dl className="totals"><div><dt>Subtotal</dt><dd>{money(subtotal)}</dd></div><div><dt>Tax ({taxRate * 100}%)</dt><dd>{money(tax)}</dd></div><div className="grand-total"><dt>Total</dt><dd>{money(total)}</dd></div></dl>
 }
 
-function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToken, onResetDone }: {
+function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToken, onResetDone, book, startOnAddresses }: {
   onClose: () => void; googleEnabled: boolean; googleResult?: string
-  resetToken: string | null; onResetDone: () => void; mfaAvailable: boolean
+  resetToken: string | null; onResetDone: () => void; mfaAvailable: boolean; book: AddressBook; startOnAddresses: boolean
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [account, setAccount] = useState<Account | null>(null)
   const [loading, setLoading] = useState(true)
   const [signingOut, setSigningOut] = useState(false)
-  const [showOrders, setShowOrders] = useState(false)
+  const [section, setSection] = useState<'orders' | 'settings' | 'addresses'>(googleResult === 'linked'
+    ? 'settings' : startOnAddresses ? 'addresses' : 'orders')
+  const [justSignedIn, setJustSignedIn] = useState(googleResult === 'success')
+  const [addingAddress, setAddingAddress] = useState(false)
   const [error, setError] = useState('')
+  const loadAddresses = book.load
+  const addressPrompt = justSignedIn && account !== null && book.owner === account.id && book.entries?.length === 0
+  const visibleSection = addressPrompt ? 'addresses' : section
+
+  function dismissAddressPrompt() {
+    if (!account || !addressPrompt) return
+    try { localStorage.setItem('slice-house-address-intro-' + account.id, 'shown') } catch { /* Storage is optional. */ }
+    setJustSignedIn(false)
+  }
+
+  function chooseSection(next: typeof section) {
+    if (next !== 'addresses') dismissAddressPrompt()
+    setSection(next)
+  }
 
   async function signOut() {
     setSigningOut(true)
@@ -398,7 +493,10 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
     try {
       await authAction('logout')
       setAccount(null)
-      setShowOrders(false)
+      setSection('orders')
+      setAddingAddress(false)
+      setJustSignedIn(false)
+      void book.load(null)
     } catch (failure) {
       if (failure instanceof Error) setError(failure.message)
     } finally {
@@ -413,7 +511,11 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
     const original = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     if (resetToken === null) void currentAccount().then(user => {
-      if (active) setAccount(user)
+      if (active) {
+        setAccount(user)
+        void loadAddresses(user)
+        if (user && googleResult === 'success') setJustSignedIn(shouldOfferAddress(user))
+      }
     }).catch((failure: Error) => {
       if (active) setError(failure.message)
     }).finally(() => {
@@ -424,9 +526,14 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
       element?.close()
       document.body.style.overflow = original
     }
-  }, [resetToken])
+  }, [resetToken, loadAddresses, googleResult])
 
-  return <dialog className="cart-dialog" ref={dialog} aria-labelledby="profile-title"
+  function shouldOfferAddress(user: Account) {
+    try { return !localStorage.getItem('slice-house-address-intro-' + user.id) }
+    catch { return true }
+  }
+
+  return <dialog className={account && resetToken === null ? 'cart-dialog customer-dialog' : 'cart-dialog'} ref={dialog} aria-labelledby="profile-title"
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => { if (event.target === event.currentTarget) onClose() }}>
     <div className="drawer">
@@ -435,23 +542,56 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
       {resetToken !== null ? <ResetPassword token={resetToken} onDone={onResetDone}/> : <>
       {loading && <p className="account-body" role="status">Checking your account…</p>}
       {googleNotice(googleResult) && <p className="account-notice" role={googleResult === 'linked' ? 'status' : 'alert'}>{googleNotice(googleResult)}</p>}
-      {!loading && !account && !error && <AccountForm googleEnabled={googleEnabled} initialMfa={googleResult === 'mfa-required'} onAccount={setAccount}/>}
+      {!loading && !account && !error && <>
+        <p className="profile-sign-in-intro">Sign in to view receipts and manage your account.</p>
+        <AccountForm googleEnabled={googleEnabled} initialMfa={googleResult === 'mfa-required'}
+          onAccount={user => { setAccount(user); setJustSignedIn(shouldOfferAddress(user)); void loadAddresses(user) }}/>
+      </>}
       {error && <p className="account-body account-error" role="alert">{error}</p>}
-      {account && <div className="account-body">
-        <h3>{account.name}</h3><p>{account.email}</p>
-        <div className="profile-actions">
-          <button className="button primary" aria-expanded={showOrders} onClick={() => setShowOrders(visible => !visible)}>
-            Order history
-          </button>
-          <button className="button secondary" onClick={() => void signOut()} disabled={signingOut}>
+      {account && <div className="customer-dashboard">
+        <aside className="customer-sidebar">
+          <div className="customer-identity">
+            <span className="customer-avatar"><Icon name="account" size={22}/></span>
+            <div><strong>{account.name}</strong><small>{account.email}</small></div>
+          </div>
+          <div className="customer-nav" role="group" aria-label="Account sections">
+            <button type="button" aria-pressed={visibleSection === 'orders'} onClick={() => chooseSection('orders')}>
+              <Icon name="receipt" size={19}/> My orders
+            </button>
+            <button type="button" aria-pressed={visibleSection === 'addresses'} onClick={() => chooseSection('addresses')}>
+              <Icon name="pin" size={19}/> Addresses
+            </button>
+            <button type="button" aria-pressed={visibleSection === 'settings'} onClick={() => chooseSection('settings')}>
+              <Icon name="shield" size={19}/> Security
+            </button>
+          </div>
+          <button type="button" className="text-button customer-sign-out" onClick={() => void signOut()} disabled={signingOut}>
             {signingOut ? 'Signing out…' : 'Sign out'}
           </button>
+        </aside>
+        <div className="customer-content">
+          <div hidden={visibleSection !== 'orders'}><OrderHistory onBrowse={onClose}/></div>
+          <section hidden={visibleSection !== 'addresses'} className="customer-addresses" aria-labelledby="saved-address-title">
+            <h3 id="saved-address-title">{addressPrompt ? 'Save your first delivery address' : 'Delivery addresses'}</h3>
+            {addingAddress || addressPrompt ? <SavedAddressForm name={account.name}
+              cancelLabel={addressPrompt ? 'Skip for now' : 'Cancel'}
+              onSave={entry => { dismissAddressPrompt(); book.add(entry); setSection('addresses'); setAddingAddress(false) }}
+              onCancel={() => { dismissAddressPrompt(); setAddingAddress(false) }}/> : <>
+              <AddressChoices book={book} onPick={book.select}/>
+              <button type="button" className="button primary" onClick={() => setAddingAddress(true)}>Add a new address</button>
+            </>}
+          </section>
+          <section hidden={visibleSection !== 'settings'} className="customer-settings" aria-labelledby="customer-security-title">
+            <h3 id="customer-security-title">Account security</h3>
+            {googleEnabled && <div className="customer-setting">
+              <h4>Google sign-in</h4>
+              {account.googleLinked ? <p><Icon name="check" size={17}/> Linked to your account</p> : <GoogleSignIn destination="profile" link/>}
+            </div>}
+            {(mfaAvailable || account.mfaEnabled)
+              ? <div className="customer-setting"><AuthenticatorSettings account={account} onAccount={setAccount}/></div>
+              : <div className="customer-setting"><h4>Two-step verification</h4><p>Authenticator setup is currently unavailable.</p></div>}
+          </section>
         </div>
-        {googleEnabled && <div className="google-profile">
-          {account.googleLinked ? <small>Google sign-in linked</small> : <GoogleSignIn destination="profile" link/>}
-        </div>}
-        {(mfaAvailable || account.mfaEnabled) && <AuthenticatorSettings account={account} onAccount={setAccount}/>}
-        {showOrders && <OrderHistory/>}
       </div>}
       </>}
     </div>
@@ -460,6 +600,24 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
 
 export default function App() {
   const [items, setItems] = useState<Line[]>(savedCart)
+  const [menuCategory, setMenuCategory] = useState<MenuCategory>('all')
+  const [mode, setMode] = useState<Fulfillment>(() => {
+    try { return localStorage.getItem('slice-house-fulfillment') === 'DINE_IN' ? 'DINE_IN' : 'DELIVERY' }
+    catch { return 'DELIVERY' }
+  })
+  const [storeId, setStoreId] = useState(() => {
+    try {
+      const saved = localStorage.getItem('slice-house-store')
+      return stores.find(store => store.id === saved)?.id ?? ''
+    } catch { return '' }
+  })
+  const [locationOpen, setLocationOpen] = useState(false)
+  const [profileAddresses, setProfileAddresses] = useState(false)
+  const book = useAddressBook()
+  const loadAddresses = book.load
+  const branch = stores.find(store => store.id === storeId)
+  const location = mode === 'DINE_IN' ? branch?.name ?? 'Choose a restaurant'
+    : book.selected ? book.selected.label + ' · ' + book.selected.address.city : 'Choose delivery address'
   const [resetToken, setResetToken] = useState(() => window.location.hash.startsWith(resetLinkPrefix)
     ? window.location.hash.slice(resetLinkPrefix.length) : null)
   const [googleCallback, setGoogleCallback] = useState(googleReturn)
@@ -473,6 +631,19 @@ export default function App() {
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify(items)) } catch { /* Storage is optional. */ }
   }, [items])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('slice-house-fulfillment', mode)
+      localStorage.setItem('slice-house-store', storeId)
+    } catch { /* Ordering works without storage. */ }
+  }, [mode, storeId])
+
+  useEffect(() => {
+    let active = true
+    void currentAccount().then(account => { if (active) void loadAddresses(account) }).catch(() => {})
+    return () => { active = false }
+  }, [loadAddresses])
 
   useEffect(() => {
     let active = true
@@ -490,6 +661,7 @@ export default function App() {
       setResetToken(window.location.hash.slice(resetLinkPrefix.length))
       setGoogleCallback(null)
       setCartOpen(false)
+      setLocationOpen(false)
       setProfileOpen(true)
       const cleanUrl = new URL(window.location.href)
       cleanUrl.hash = ''
@@ -513,18 +685,52 @@ export default function App() {
     })
   }
 
+  function selectCategory(category: MenuCategory) {
+    setMenuCategory(category)
+  }
+
+  function openProfile(addresses = false) {
+    setProfileAddresses(addresses)
+    setProfileOpen(true)
+  }
+
   return <>
     <a href="#main" className="skip-link">Skip to content</a>
     <header className="header"><div className="wrap header-inner">
-      <Brand/><nav aria-label="Main navigation"><a href="#menu">Menu</a><a href="#builder">Build your own</a></nav>
+      <Brand/><nav aria-label="Main navigation"><a href="#menu" onClick={() => selectCategory('all')}>Menu</a>
+        <a href="#menu" onClick={() => selectCategory('combos')}>Offers</a><a href="#builder">Build your own</a></nav>
       <div className="header-actions">
-      <button className="account-trigger" aria-label="Open account" onClick={() => setProfileOpen(true)}><Icon name="account" size={21}/></button>
+      <button className="account-trigger" type="button" aria-label="Open account" onClick={() => openProfile()}>
+        <Icon name="account" size={21}/><span>My account</span>
+      </button>
       <button className="cart-trigger" aria-label={'Open cart, ' + countLabel} onClick={() => setCartOpen(true)}><Icon name="bag" size={21}/><span>Cart</span><motion.span key={count} className="cart-count" initial={reduced ? false : { scale: .68 }} animate={{ scale: 1 }} aria-live="polite">{count}</motion.span></button>
       </div>
-    </div></header>
-    <main id="main"><Hero/><Menu items={items} change={change}/><Builder add={change}/></main>
-    <footer className="footer"><div className="wrap footer-inner"><Brand/><p>Built fresh, slice by slice.</p><a href="#top">Back to top</a></div></footer>
-    {profileOpen && <Profile key={resetToken === null ? 'account' : 'reset'} googleEnabled={providers.google} mfaAvailable={providers.mfa} googleResult={googleCallback?.result} resetToken={resetToken} onResetDone={() => setResetToken(null)} onClose={() => { setResetToken(null); setGoogleCallback(null); setProfileOpen(false) }}/>}
-    {cartOpen && <Cart items={items} googleEnabled={providers.google} googleResult={googleCallback?.result} onClose={() => { setGoogleCallback(null); setCartOpen(false) }} change={change} clear={() => setItems([])}/>}
+    </div>
+      <div className="fulfillment-bar"><div className="wrap fulfillment-inner">
+        <ModeSwitch mode={mode} onChange={next => {
+          setMode(next)
+          if (next === 'DINE_IN' ? !branch : !book.selected) setLocationOpen(true)
+        }}/>
+        <button type="button" className="location-trigger" onClick={() => setLocationOpen(true)}>
+          <Icon name="pin" size={19}/><span>{location}</span>
+          <small>{mode === 'DINE_IN' ? (branch ? addressLine(branch) : 'Choose location')
+            : book.selected ? addressLine(book.selected.address) : 'Choose location'}</small>
+        </button>
+      </div></div>
+    </header>
+    <main id="main"><Hero/><KitchenStory onCategory={selectCategory}/><Menu items={items} change={change}
+      category={menuCategory} selectCategory={selectCategory}/>
+      <Builder add={change}/></main>
+    <footer className="footer"><div className="wrap footer-inner"><Brand/><a href="#menu" onClick={() => selectCategory('all')}>Menu</a><a href="#builder">Build your own</a><a href="#top">Back to top</a></div></footer>
+    {locationOpen && <LocationPicker book={book} mode={mode} onMode={setMode} storeId={storeId} onStore={setStoreId}
+      onClose={() => setLocationOpen(false)} onSignIn={() => { setLocationOpen(false); openProfile(true) }}/>}
+    {profileOpen && <Profile key={resetToken === null ? 'account' : 'reset'} googleEnabled={providers.google}
+      mfaAvailable={providers.mfa} googleResult={googleCallback?.result} resetToken={resetToken} book={book}
+      startOnAddresses={profileAddresses} onResetDone={() => setResetToken(null)}
+      onClose={() => { setResetToken(null); setGoogleCallback(null); setProfileOpen(false) }}/>}
+    {cartOpen && <Cart items={items} googleEnabled={providers.google} googleResult={googleCallback?.result}
+      book={book} mode={mode} onMode={setMode} storeId={storeId} onStore={setStoreId}
+      onClose={() => { setGoogleCallback(null); setCartOpen(false) }} change={change} clear={() => setItems([])}
+      onViewOrders={() => { setGoogleCallback(null); setCartOpen(false); openProfile() }}/>}
   </>
 }

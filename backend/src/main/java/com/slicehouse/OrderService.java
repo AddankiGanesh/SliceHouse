@@ -26,21 +26,25 @@ class OrderService {
     private final OrderCatalog catalog;
     private final ObjectMapper mapper;
     private final AuthRateLimits limits;
+    private final OrderDestination destinations;
 
-    OrderService(JdbcTemplate database, OrderCatalog catalog, ObjectMapper mapper, AuthRateLimits limits) {
+    OrderService(JdbcTemplate database, OrderCatalog catalog, ObjectMapper mapper, AuthRateLimits limits,
+                 OrderDestination destinations) {
         this.database = database;
         this.catalog = catalog;
         this.mapper = mapper;
         this.limits = limits;
+        this.destinations = destinations;
     }
 
     @Transactional
-    Placement place(String email, UUID key, OrderController.Checkout checkout, OrderController.Address address) {
+    Placement place(String email, UUID key, OrderController.Checkout checkout) {
         // Serialize submissions for this customer so a concurrent retry sees the committed order.
         long customer = customer(email, true);
         String requestHash = fingerprint(checkout);
         var existing = database.query("""
-                SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise
+                SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise,
+                       fulfillment, store_id, recipient_name, street, city, pin
                 FROM customer_order WHERE customer_id = ? AND idempotency_key = ?
                 """, OrderService::summary, customer, key.toString()).stream().findFirst();
         if (existing.isPresent()) {
@@ -51,6 +55,8 @@ class OrderService {
             return new Placement(receipt(order), true);
         }
 
+        var destination = destinations.resolve(customer, checkout);
+        var address = destination.address();
         var items = checkout.items().stream().map(item -> {
             var pizza = catalog.price(item.id());
             return new Line(pizza.name(), pizza.description(), item.quantity(), pizza.unitPaise());
@@ -63,11 +69,11 @@ class OrderService {
         database.update("""
                 INSERT INTO customer_order
                 (order_number, customer_id, idempotency_key, request_hash, placed_at, payment,
-                 recipient_name, phone, street, city, pin, subtotal_paise, tax_paise, total_paise)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 recipient_name, phone, street, city, pin, subtotal_paise, tax_paise, total_paise, fulfillment, store_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, orderNumber, customer, key.toString(), requestHash, created, checkout.payment().name(),
                 address.name(), address.phone(), address.street(), address.city(),
-                address.pin(), subtotal, tax, subtotal + tax);
+                address.pin(), subtotal, tax, subtotal + tax, destination.mode().name(), destination.storeId());
         Long id = database.queryForObject("SELECT id FROM customer_order WHERE order_number = ?", Long.class, orderNumber);
         var rows = IntStream.range(0, items.size()).mapToObj(index -> {
             Line line = items.get(index);
@@ -80,13 +86,15 @@ class OrderService {
         database.update("INSERT INTO order_confirmation (order_id, next_attempt_at) VALUES (?, ?)", id, created);
 
         return new Placement(new Receipt(orderNumber, created, checkout.payment().name(), subtotal, tax,
-                subtotal + tax, items), false);
+                subtotal + tax, items, new FulfillmentDetails(destination.mode().name(), destination.storeId(),
+                address.name(), address.street(), address.city(), address.pin())), false);
     }
 
     History history(String email, Long before) {
         long customer = customer(email, false);
         var page = database.query("""
-                SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise
+                SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise,
+                       fulfillment, store_id, recipient_name, street, city, pin
                 FROM customer_order WHERE customer_id = ? AND id < ?
                 ORDER BY id DESC LIMIT ?
                 """, OrderService::summary, customer, before == null ? Long.MAX_VALUE : before, PAGE_SIZE + 1);
@@ -106,13 +114,15 @@ class OrderService {
                 SELECT pizza_name, description, quantity, unit_paise FROM order_line
                 WHERE order_id = ? ORDER BY line_number
                 """, (row, index) -> new Line(row.getString(1), row.getString(2), row.getInt(3), row.getLong(4)), order.id);
-        return new Receipt(order.number, order.placedAt, order.payment, order.subtotal, order.tax, order.total, lines);
+        return new Receipt(order.number, order.placedAt, order.payment, order.subtotal, order.tax, order.total, lines, order.destination);
     }
 
     private static Summary summary(ResultSet row, int index) throws SQLException {
         return new Summary(row.getLong("id"), row.getString("order_number"), row.getString("request_hash"),
                 row.getObject("placed_at", OffsetDateTime.class), row.getString("payment"),
-                row.getLong("subtotal_paise"), row.getLong("tax_paise"), row.getLong("total_paise"));
+                row.getLong("subtotal_paise"), row.getLong("tax_paise"), row.getLong("total_paise"),
+                new FulfillmentDetails(row.getString("fulfillment"), row.getString("store_id"),
+                        row.getString("recipient_name"), row.getString("street"), row.getString("city"), row.getString("pin")));
     }
 
     private String fingerprint(OrderController.Checkout checkout) {
@@ -124,10 +134,11 @@ class OrderService {
     }
 
     record Line(String name, String description, int quantity, long unitPaise) {}
+    record FulfillmentDetails(String mode, String storeId, String name, String street, String city, String pin) {}
     record Receipt(String orderNumber, OffsetDateTime placedAt, String payment, long subtotalPaise,
-                   long taxPaise, long totalPaise, List<Line> items) {}
+                   long taxPaise, long totalPaise, List<Line> items, FulfillmentDetails destination) {}
     record History(List<Receipt> orders, Long next) {}
     record Placement(Receipt receipt, boolean replayed) {}
     private record Summary(long id, String number, String requestHash, OffsetDateTime placedAt, String payment,
-                           long subtotal, long tax, long total) {}
+                           long subtotal, long tax, long total, FulfillmentDetails destination) {}
 }

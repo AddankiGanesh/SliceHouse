@@ -31,6 +31,12 @@ class CheckoutAddress {
         return new Result(new OrderController.Address(name, phone, street, city, pin), errors);
     }
 
+    OrderController.Address require(OrderController.Address address) {
+        Result result = validate(address);
+        if (!result.errors().isEmpty()) throw new InvalidAddress(result.errors());
+        return result.address();
+    }
+
     private String validate(String key, String input, Map<String, String> errors) {
         Constraint rule = fields.get(key);
         String value = input == null ? "" : input.strip();
@@ -62,6 +68,14 @@ class CheckoutAddress {
     }
 
     record Result(OrderController.Address address, Map<String, String> errors) {}
+    static final class InvalidAddress extends RuntimeException {
+        final Map<String, String> fields;
+
+        InvalidAddress(Map<String, String> fields) {
+            super("Check the highlighted delivery details.");
+            this.fields = Map.copyOf(fields);
+        }
+    }
     private record Rules(String phoneInput, Map<String, Field> fields) {}
     private record Field(String label, int maxLength, String format, String required, String invalid) {}
     private record Constraint(Field field, Pattern pattern) {}
