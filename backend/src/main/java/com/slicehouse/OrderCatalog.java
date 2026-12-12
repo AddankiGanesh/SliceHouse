@@ -52,6 +52,36 @@ class OrderCatalog {
         return new PricedPizza("Build Your Own Pizza", description, price * 100);
     }
 
+    String legacyProductId(String name, String description) {
+        if (name.equals("Build Your Own Pizza")) return legacyCustomId(description);
+        var matches = java.util.stream.Stream.concat(catalog.menu.keySet().stream(), catalog.extras.keySet().stream())
+                .filter(id -> {
+                    var product = price(id);
+                    return product.name().equals(name) && product.description().equals(description);
+                }).limit(2).toList();
+        return matches.size() == 1 ? matches.get(0) : null;
+    }
+
+    private String legacyCustomId(String description) {
+        for (var size : catalog.sizes.entrySet()) {
+            for (var crust : catalog.crusts.entrySet()) {
+                String baseId = "custom:" + size.getKey() + ":" + crust.getKey() + ":";
+                String baseDescription = price(baseId).description();
+                if (description.equals(baseDescription)) return baseId;
+                if (!description.startsWith(baseDescription + ", ")) continue;
+                var ids = new ArrayList<String>();
+                for (String name : description.substring(baseDescription.length() + 2).split(", ")) {
+                    var matches = catalog.toppings.entrySet().stream().filter(entry -> entry.getValue().name().equals(name))
+                            .map(Map.Entry::getKey).limit(2).toList();
+                    if (matches.size() != 1) return null;
+                    ids.add(matches.get(0));
+                }
+                return baseId + String.join(",", ids);
+            }
+        }
+        return null;
+    }
+
     long tax(long subtotalPaise) {
         return (subtotalPaise * catalog.taxPercent + 50) / 100;
     }

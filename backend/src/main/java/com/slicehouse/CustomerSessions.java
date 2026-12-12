@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component;
 @Component
 class CustomerSessions {
     static final String PENDING_REGISTRATION = "pendingRegistration";
+    private static final String ACCOUNT_ID = "sliceHouseAccountId";
     private static final String PRIMARY_AUTH_AT = "sliceHousePrimaryAuth";
     private final HttpSessionSecurityContextRepository sessions;
     private final HttpSessionCsrfTokenRepository csrf;
@@ -47,6 +48,7 @@ class CustomerSessions {
         session.removeAttribute(TwoFactorFlow.LOGIN);
         session.removeAttribute(TwoFactorFlow.SETUP);
         session.setAttribute(PRIMARY_AUTH_AT, Instant.now());
+        session.setAttribute(ACCOUNT_ID, accountId(principal.getUsername()).orElseThrow());
         request.changeSessionId();
         csrf.saveToken(null, request, response);
         var context = SecurityContextHolder.createEmptyContext();
@@ -79,12 +81,23 @@ class CustomerSessions {
             protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
                     throws ServletException, IOException {
                 Authentication user = SecurityContextHolder.getContext().getAuthentication();
-                if (user != null && user.getPrincipal() instanceof Principal && !isCurrent(user)) {
+                if (user != null && user.getPrincipal() instanceof Principal && !matchesSession(user, request)) {
                     logout.logout(request, response, user);
                 }
                 chain.doFilter(request, response);
             }
         };
+    }
+
+    private boolean matchesSession(Authentication user, HttpServletRequest request) {
+        var session = request.getSession(false);
+        return session != null && session.getAttribute(ACCOUNT_ID) instanceof Long id
+                && accountId(user.getName()).filter(id::equals).isPresent() && isCurrent(user);
+    }
+
+    private Optional<Long> accountId(String email) {
+        return database.query("SELECT id FROM customer_account WHERE email = ?",
+                (row, index) -> row.getLong(1), email).stream().findFirst();
     }
 
     private Optional<Long> sessionVersion(String email) {

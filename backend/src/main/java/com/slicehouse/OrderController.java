@@ -40,6 +40,11 @@ class OrderController {
         return ResponseEntity.status(order.replayed() ? HttpStatus.OK : HttpStatus.CREATED).body(order.receipt());
     }
 
+    @GetMapping("/{number}/reorder")
+    OrderService.Reorder reorder(Authentication user, @org.springframework.web.bind.annotation.PathVariable("number") UUID number) {
+        return orders.reorder(user.getName(), number.toString());
+    }
+
     @GetMapping
     OrderService.History history(Authentication user, @RequestParam(required = false) Long before) {
         if (before != null && before <= 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid history cursor.");
@@ -65,7 +70,25 @@ class OrderController {
                     @Valid Address address, @NotNull Payment payment,
                     @JsonInclude(JsonInclude.Include.NON_NULL) Fulfillment fulfillment,
                     @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 40) String storeId,
-                    @JsonInclude(JsonInclude.Include.NON_NULL) UUID savedAddressId) {}
+                    @JsonInclude(JsonInclude.Include.NON_NULL) UUID savedAddressId,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 24) String coupon,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) Long expectedTotalPaise) {}
+
+    record Quote(@NotNull @Size(min = 1, max = 50) List<@NotNull @Valid Item> items,
+                 @NotNull Fulfillment fulfillment, @Size(max = 24) String coupon) {}
+
+    @PostMapping("/quote")
+    OrderService.Pricing quote(Authentication user, @Valid @RequestBody Quote request) {
+        return orders.quote(user.getName(), request);
+    }
+
+    record Birthday(@Min(1) @Max(12) int month, @Min(1) @Max(31) int day) {}
+
+    @PostMapping("/birthday")
+    ResponseEntity<Void> birthday(Authentication user, @Valid @RequestBody Birthday birthday) {
+        orders.saveBirthday(user.getName(), birthday);
+        return ResponseEntity.noContent().build();
+    }
 
     record Item(@NotBlank @Size(max = 600) String id, @Min(1) @Max(99) int quantity) {}
 

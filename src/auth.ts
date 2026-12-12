@@ -1,4 +1,9 @@
-export type Account = { id: string; name: string; email: string; googleLinked?: boolean; mfaEnabled?: boolean }
+export type Account = { id: string; name: string; email: string; phone?: string | null; birthdayMd?: number | null; birthDate?: string | null; googleLinked?: boolean; mfaEnabled?: boolean }
+
+export async function updateProfile(name: string, phone: string, email: string, birthDate?: string): Promise<Account | { verificationRequired: true }> {
+  return authRequest('profile', { method: 'POST', headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
+    body: JSON.stringify({ name, phone, email, birthDate }) }).then(response => response.json())
+}
 
 async function authRequest(path: string, init?: RequestInit) {
   try {
@@ -79,4 +84,9 @@ export function googleNotice(result?: string) {
     case undefined: return ''
     default: return 'Google sign-in was interrupted or expired. Please try again.'
   }
+}
+
+export async function verifyProfileEmail(code: string): Promise<Account> {
+  return authRequest('profile/verify-email', { method: 'POST', headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
+    body: JSON.stringify({ code }) }).then(response => response.json())
 }

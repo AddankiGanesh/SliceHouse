@@ -64,6 +64,135 @@ class OrdersIntegrationTest {
     }
 
     @Test
+    void profileValidatesMobileAndAcceptsCommonFormatting() throws Exception {
+        String payload = """
+                {"name":"Alice","email":"%s","phone":"%s"}
+                """;
+        mvc.perform(post("/api/auth/profile").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content(payload.formatted(ALICE, "987654321")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Enter a mobile number with 10 to 15 digits, or leave it blank."));
+        mvc.perform(post("/api/auth/profile").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content(payload.formatted(ALICE, "+91 98765-43210")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.phone").value("+919876543210"));
+    }
+
+    @Test
+    void profileStoresFullBirthdayOnceAndPreservesCouponMonthDay() throws Exception {
+        String profile = """
+                {"name":"Alice","email":"%s","phone":"","birthDate":"2000-02-29"}
+                """.formatted(ALICE);
+        mvc.perform(post("/api/auth/profile").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content(profile))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.birthDate").value("2000-02-29"))
+                .andExpect(jsonPath("$.birthdayMd").value(229));
+        mvc.perform(post("/api/auth/profile").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content(profile.replace("2000", "2004")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/auth/profile").with(user(BOB).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content(profile.replace(ALICE, BOB).replace("2000", "9996")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void quoteAndReceiptUseCanonicalDiscountAndFee() throws Exception {
+        var payload = """
+                {"items":[{"id":"pizza-fries-meal","quantity":1}],"coupon":"ganesh50","fulfillment":"DELIVERY",
+                 "discountPaise":999999,%s}
+                """.formatted(ADDRESS);
+        mvc.perform(post("/api/orders/quote").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deliveryPaise").value(7900))
+                .andExpect(jsonPath("$.discountPaise").value(19950)).andExpect(jsonPath("$.totalPaise").value(28848));
+        var key = UUID.randomUUID().toString();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                    .header("Idempotency-Key", key).contentType("application/json").content(payload))
+                    .andExpect(status().is2xxSuccessful()).andExpect(jsonPath("$.coupon").value("GANESH50"))
+                    .andExpect(jsonPath("$.totalPaise").value(28848));
+        }
+        mvc.perform(post("/api/orders/quote").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content(payload.replace("DELIVERY", "DINE_IN")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deliveryPaise").value(0));
+    }
+
+    @Test
+    void firstThreeAndBirthdayAreLimited() throws Exception {
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String birthday = "{\"day\":" + today.getDayOfMonth() + ",\"month\":" + today.getMonthValue() + "}";
+        mvc.perform(post("/api/orders/birthday").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content(birthday)).andExpect(status().isNoContent());
+        for (String code : new String[]{"SAVE5","FIRST3","FIRST3","FIRST3","FIRST3","SAVE5","BIRTHDAY","BIRTHDAY"}) {
+            int count = database.queryForObject("SELECT COUNT(*) FROM customer_order", Integer.class);
+            boolean valid = switch (code) {
+                case "SAVE5" -> count >= 3;
+                case "FIRST3" -> count < 3;
+                default -> count == 4;
+            };
+            var request = mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                    .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json")
+                    .content(CHECKOUT.replace("{\"customerId", "{\"coupon\":\"" + code + "\",\"customerId")));
+            request.andExpect(valid ? status().isCreated() : status().isBadRequest());
+            if (valid) request.andExpect(jsonPath("$.deliveryPaise").value(0));
+        }
+        assertEquals(5, database.queryForObject("SELECT COUNT(*) FROM customer_order", Integer.class));
+        mvc.perform(post("/api/orders/quote").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content("""
+                {"items":[{"id":"margherita","quantity":1}],"coupon":"FIRST3","fulfillment":"DELIVERY"}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.coupon").isEmpty())
+                .andExpect(jsonPath("$.unavailable.FIRST3").isNotEmpty())
+                .andExpect(jsonPath("$.unavailable.SAVE5").isNotEmpty())
+                .andExpect(jsonPath("$.unavailable.BIRTHDAY").isNotEmpty())
+                .andExpect(jsonPath("$.couponError").isNotEmpty())
+                .andExpect(jsonPath("$.totalPaise").value(39295));
+    }
+
+    @Test
+    void weeklyDealUsesStrictThresholds() {
+        var thu = java.time.LocalDate.of(2026, 12, 10);
+        assertEquals(0, OrderService.thursday(thu, 79900));
+        assertEquals(30, OrderService.thursday(thu, 109900));
+        assertEquals(40, OrderService.thursday(thu, 110000));
+        assertEquals(0, OrderService.thursday(thu.plusDays(1), 110000));
+    }
+
+    @Test
+    void invalidManualCouponKeepsTheBillAndDoesNotDisclosePrivateCodes() throws Exception {
+        var payload = """
+                {"items":[{"id":"margherita","quantity":1}],"coupon":"UNKNOWN","fulfillment":"DINE_IN"}
+                """;
+        mvc.perform(post("/api/orders/quote").with(user(BOB).roles("CUSTOMER")).with(csrf())
+                .contentType("application/json").content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.couponError").isNotEmpty())
+                .andExpect(jsonPath("$.unavailable.FIRST3").doesNotExist())
+                .andExpect(jsonPath("$.unavailable.BIG10").isNotEmpty())
+                .andExpect(jsonPath("$.unavailable.GANESH50").doesNotExist())
+                .andExpect(jsonPath("$.birthdayMissing").value(true))
+                .andExpect(jsonPath("$.discountPaise").value(0)).andExpect(jsonPath("$.totalPaise").value(31395));
+    }
+
+    @Test
+    void reorderUsesTheCurrentCatalogForOwnedNewAndLegacyLines() throws Exception {
+        mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json").content(CHECKOUT))
+                .andExpect(status().isCreated());
+        String number = database.queryForObject("SELECT order_number FROM customer_order", String.class);
+        String endpoint = "/api/orders/" + number + "/reorder";
+        database.update("UPDATE order_line SET product_id = NULL, unit_paise = 1");
+        mvc.perform(get(endpoint).with(user(ALICE).roles("CUSTOMER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].productId").value("margherita"))
+                .andExpect(jsonPath("$.items[0].unitPaise").value(29900))
+                .andExpect(jsonPath("$.items[1].productId").value("custom:12:crust-cheese:corn,corn"))
+                .andExpect(jsonPath("$.items[1].quantity").value(2));
+        database.update("UPDATE order_line SET product_id = 'removed' WHERE line_number = 0");
+        mvc.perform(get(endpoint).with(user(ALICE).roles("CUSTOMER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.skipped.length()").value(1));
+        mvc.perform(get(endpoint).with(user(BOB).roles("CUSTOMER"))).andExpect(status().isNotFound());
+    }
+
+    @Test
     void calculatesCanonicalPricesAndKeepsHistoryPrivate() throws Exception {
         mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf().asHeader())
                         .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json").content(CHECKOUT))

@@ -93,3 +93,12 @@ CREATE TABLE IF NOT EXISTS customer_trusted_device (
     expires_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 CREATE INDEX IF NOT EXISTS trusted_device_customer ON customer_trusted_device(customer_id);
+
+ALTER TABLE customer_account ADD COLUMN IF NOT EXISTS birthday_md INTEGER;
+ALTER TABLE customer_account ADD COLUMN IF NOT EXISTS birth_date DATE;
+ALTER TABLE customer_account ADD COLUMN IF NOT EXISTS phone VARCHAR(20);
+ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS coupon VARCHAR(24);
+ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS discount_paise BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS delivery_paise BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE order_line ADD COLUMN IF NOT EXISTS product_id VARCHAR(600);

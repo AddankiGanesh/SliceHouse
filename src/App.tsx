@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { AnimatePresence, motion, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { asset, crusts, fullMenu, menuCategories, money, productTiles, sizes, taxRate, toppingPhoto, toppings } from './menu'
 import type { Dietary, MenuCategory, Topping } from './menu'
 import ToppingLayer from './ToppingLayer'
 import AccountForm from './AccountForm'
 import OrderHistory from './OrderHistory'
-import { OrderApiError, submitOrder } from './orders'
-import type { Order, OrderLocation } from './orders'
+import { OrderApiError, submitOrder, quoteOrder, reorder } from './orders'
+import type { Bill, Quote, Order, OrderLocation } from './orders'
 import CheckoutAddressFields from './CheckoutAddressFields'
 import { addressError, addressFields, readCheckoutAddress, validateAddress } from './checkoutAddress'
 import type { Address, AddressErrors, AddressField } from './checkoutAddress'
-import { authAction, authProviders, currentAccount, googleNotice, googleReturn } from './auth'
+import { authAction, authProviders, currentAccount, googleNotice, googleReturn, updateProfile, verifyProfileEmail } from './auth'
+import { ForgotPassword } from './PasswordRecovery'
 import GoogleSignIn from './GoogleSignIn'
 import { AuthenticatorSettings } from './TwoFactor'
 import { ResetPassword, resetLinkPrefix } from './PasswordRecovery'
@@ -59,48 +60,7 @@ function Icon({ name, size = 24 }: { name: string; size?: number }) {
 }
 
 function Brand() {
-  return <a className="brand" href="#top" aria-label="Slice House home"><span className="brand-icon"><Icon name="pizza" size={22}/></span><span>SLICE<span className="brand-end">HOUSE</span></span></a>
-}
-
-function Hero() {
-  const section = useRef<HTMLElement>(null)
-  const reduced = useReducedMotion()
-  const { scrollYProgress } = useScroll({ target: section, offset: ['start start', 'end start'] })
-  const rawStretch = useTransform(scrollYProgress, [0, .72], [0, 1])
-  const stretch = useSpring(rawStretch, { stiffness: 80, damping: 24, mass: 0.8 })
-  const figureY = useTransform(stretch, [0, 1], [0, 35])
-  const heroPhoto = asset('cheese-pizza')
-  return <section className="hero" id="top" ref={section}>
-    <div className="wrap hero-grid">
-      <motion.div className="hero-copy" initial={reduced ? false : { opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .55 }}>
-        <div className="eyebrow"><span/> SLICE HOUSE PIZZA</div>
-        <h1>Pizza night.<br/><em>Sorted.</em></h1>
-        <p>Order a house pizza, add something on the side, and finish with dessert. For delivery or at a Slice House table.</p>
-        <div className="hero-actions">
-          <a className="button primary" href="#menu">Order now <Icon name="arrow" size={19}/></a>
-          <a className="button secondary" href="#builder">Build your pizza</a>
-        </div>
-      </motion.div>
-      <motion.div className="hero-figure" style={reduced ? {} : { y: figureY }} role="img" aria-label="Pizza toppings separating into layers as you scroll">
-        <span className="hero-ring ring-one"/><span className="hero-ring ring-two"/>
-        <div className="hero-pie">
-          <img src={heroPhoto} alt="" fetchPriority="high"/>
-          {(['meat-pepperoni', 'tomato', 'olives', 'basil', 'mushroom'] as const).map((id, index) => {
-            const topping = toppings.find((item) => item.id === id)
-            return topping && topping.id !== 'mozzarella' && topping.id !== 'cheddar' ?
-              <HeroTopping key={id} topping={topping} progress={stretch} reduced={reduced} level={index}/> : null
-          })}
-        </div>
-      </motion.div>
-    </div>
-  </section>
-}
-
-function HeroTopping({ topping, progress, reduced, level }: { topping: import('./menu').SolidTopping; progress: import('motion/react').MotionValue<number>; reduced: boolean | null; level: number }) {
-  const y = useTransform(progress, [0, 1], [0, -(level + 1) * 34])
-  return <motion.div className="hero-topping" style={reduced ? {} : { y }}>
-    <ToppingLayer topping={topping} reduced={true}/>
-  </motion.div>
+  return <a className="brand" href="#/" aria-label="Slice House home"><span className="brand-icon"><Icon name="pizza" size={22}/></span><span>SLICE<span className="brand-end">HOUSE</span></span></a>
 }
 
 function DietMark({ diet }: { diet: Dietary }) {
@@ -119,11 +79,110 @@ function ProductPhoto({ image }: { image: string }) {
   const photo = productTiles.get(image)
   if (!photo) return <img src={asset(image)} alt="" loading="lazy"/>
   const { tile, sheet } = photo
-  const columns = sheet === 'specials' ? 2 : sheet === 'combos' ? 3 : 4
-  const rows = sheet === 'combos' || sheet === 'specials' ? 2 : sheet === 'food' ? 3 : 4
+  const columns = sheet === 'specials' ? 2 : sheet === 'combos' || sheet === 'addons' ? 3 : 4
+  const rows = sheet === 'combos' || sheet === 'specials' || sheet === 'addons' ? 2 : sheet === 'food' ? 3 : 4
   return <span aria-hidden="true" className="product-photo"
-    style={{ backgroundImage: 'url(' + asset('menu-' + sheet) + ')', backgroundSize: columns * 100 + '% ' + rows * 100 + '%',
+    style={{ backgroundImage: 'url(' + (sheet === 'addons' ? import.meta.env.BASE_URL + 'images/menu-addons.png' : asset('menu-' + sheet)) + ')', backgroundSize: columns * 100 + '% ' + rows * 100 + '%',
       backgroundPosition: (tile % columns) * 100 / (columns - 1) + '% ' + Math.floor(tile / columns) * 100 / (rows - 1) + '%' }}/>
+}
+
+const deals = [
+  ['THURSDAY', 'Thursday special', 'Up to 40% off', 'Take 30% off above ₹799 or 40% off above ₹1,099. Thursdays only, India time.', 'garden'],
+  ['FIRST3', 'Welcome to the house', '10% off', 'Enjoy 10% off each of your first three orders. No minimum spend.', 'margherita'],
+  ['SAVE5', 'Regulars’ favourite', '5% off', 'From your fourth order, spend above ₹599 to save 5%.', 'pesto'],
+  ['BIG10', 'Bring the whole crew', '10% off', 'From your fourth order, spend above ₹2,000 to save 10%.', 'four-cheese'],
+  ['BIRTHDAY', 'Birthday treat', '1–12% off', 'Your birth month sets your discount. Born in October? Take 10% off on your birthday.', 'cheese-pull-hero'],
+] as const
+
+function Deals({ items, change, openCart }: {
+  items: Line[]; change: (line: Line, delta: number) => void; openCart: () => void
+}) {
+  const reduced = useReducedMotion()
+  const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(Boolean(reduced))
+  const [interacting, setInteracting] = useState(false)
+  const [copied, setCopied] = useState('')
+  const [code, title, headline, terms, photo] = deals[index]
+  function move(delta: number) {
+    setCopied('')
+    setIndex(current => (current + delta + deals.length) % deals.length)
+  }
+  useEffect(() => {
+    if (paused || interacting) return
+    const timer = window.setTimeout(() => move(1), 3500)
+    return () => window.clearTimeout(timer)
+  }, [index, paused, interacting])
+  useEffect(() => {
+    function followLink() {
+      const target = window.location.hash.split('/')[2]
+      if (target === 'birthday' || target === 'party') {
+        document.getElementById(target)?.scrollIntoView({ behavior: 'instant' })
+      }
+    }
+    followLink()
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [])
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(code)
+    } catch {
+      setCopied('manual')
+    }
+  }
+  return <div className="wrap deals">
+    <section aria-label="Coupons" aria-roledescription="carousel">
+      <div className="deal-heading"><h1>House deals</h1>
+        <div><button onClick={() => setPaused(value => !value)} aria-label={paused ? 'Play deals' : 'Pause deals'}>{paused ? '▶' : 'Ⅱ'}</button>
+          <button onClick={() => move(-1)} aria-label="Previous deal">←</button>
+          <span>{index + 1} / {deals.length}</span>
+          <button onClick={() => move(1)} aria-label="Next deal">→</button></div>
+      </div>
+      <div className="deal-window" aria-live={paused ? 'polite' : 'off'}
+        onPointerDown={() => setInteracting(true)} onPointerUp={() => setInteracting(false)}
+        onPointerCancel={() => setInteracting(false)} onPointerLeave={() => setInteracting(false)}
+        onFocus={event => { if (event.target.matches(':focus-visible')) setPaused(true) }}>
+        <motion.article key={code} className="deal-slide" data-tone={index % 3}
+          initial={reduced ? false : { x: 42, opacity: .35 }} animate={{ x: 0, opacity: 1 }}
+          transition={{ duration: .32, ease: 'easeOut' }} drag="x" dragConstraints={{ left: 0, right: 0 }}
+          dragElastic={.18} onDragEnd={(_, info) => { if (Math.abs(info.offset.x) > 55) move(info.offset.x < 0 ? 1 : -1) }}>
+          <div><strong>{title}</strong><h2>{headline}</h2><p>{terms}</p>
+            <button className="deal-copy" onClick={copy}><b>{code}</b>{copied === code ? 'Copied ✓' : 'Copy code'}</button>
+            {copied === 'manual' && <p>Enter {code} at checkout.</p>}
+          </div>
+          <img src={asset(photo)} draggable={false} alt=""/>
+        </motion.article>
+      </div>
+      <p>Enter one code at checkout. Discounts apply before tax. Delivery costs ₹79 and is free on food subtotals above ₹399 before discounts. Dine-in has no delivery fee.</p>
+    </section>
+    <section id="party">
+      <div className="eyebrow"><span/> PARTY PACKS</div>
+      <h2>How many are coming?</h2>
+      <div className="packs">{['mini-meal-cola', 'pizza-fries-meal', 'pizza-fries-dessert-meal'].map((id, i) => {
+        const meal = fullMenu.find(item => item.id === id)!
+        const guests = 6 + i * 3
+        const count = items.find(line => line.id === id)?.qty ?? 0
+        return <article key={id}>
+          <ProductPhoto image={id}/>
+          <div><h3>Party of {guests}</h3><p>{guests} meals, each with {meal.detail}</p>
+            <strong>{money(guests * meal.price)} <s>{money(guests * (meal.individualTotal ?? meal.price))}</s></strong>
+            <small>Save {money(guests * ((meal.individualTotal ?? meal.price) - meal.price))} vs buying separately</small>
+            <button className="button primary" disabled={count + guests > 99} onClick={() => {
+              change({ id, image: id, name: meal.name, price: meal.price, qty: guests }, guests)
+              openCart()
+            }}>{count + guests > 99 ? 'Cart limit reached' : 'Add ' + guests + ' meals'}</button>
+          </div>
+        </article>
+      })}</div>
+    </section>
+    <section id="birthday"><div className="eyebrow"><span/> BIRTHDAY TERMS</div>
+      <h2>Your month, your discount</h2>
+      <p>In My Account, choose Edit profile to set your date of birth once. The date cannot be edited. Redeem once a year on that exact day in India. January gives 1% off, October gives 10% and December gives 12%. A 29 February birthday qualifies in leap years only. No minimum spend. Cannot be combined with another coupon.</p>
+      <a href="#/menu" className="button secondary">Explore the menu →</a>
+    </section>
+  </div>
 }
 
 function Menu({ items, change, category, selectCategory }: {
@@ -136,7 +195,7 @@ function Menu({ items, change, category, selectCategory }: {
     <div className="wrap">
       <div className="section-heading menu-heading">
         <div><div className="eyebrow"><span/> SLICE HOUSE MENU</div><h2>What are you craving?</h2><p>Pizza, sides, desserts, drinks, and meals to share.</p></div>
-        <a className="menu-builder-link" href="#builder">
+        <a className="menu-builder-link" href="#/builder">
           <span><strong>Build your own</strong><small>From {money(startingBuilderPrice)}</small></span><Icon name="arrow" size={20}/>
         </a>
       </div>
@@ -248,31 +307,65 @@ function Builder({ add }: { add: (line: Line, delta: number) => void }) {
   </section>
 }
 
-function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onViewOrders, book, mode, onMode,
+function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onViewOrders, book, mode, reorderNote,
   storeId, onStore }: {
   items: Line[]; onClose: () => void; change: (line: Line, delta: number) => void; clear: () => void
   googleEnabled: boolean; googleResult?: string; onViewOrders: () => void;
-  book: AddressBook; mode: Fulfillment; onMode: (mode: Fulfillment) => void; storeId: string; onStore: (id: string) => void
+  book: AddressBook; mode: Fulfillment; reorderNote: string | null; storeId: string; onStore: (id: string) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [step, setStep] = useState<'cart' | 'authenticate' | 'checkout' | 'success'>(googleResult && googleResult !== 'success' && items.length ? 'authenticate' : 'cart')
-  const [resumeGoogleCheckout] = useState(googleResult === 'success' && items.length > 0)
+  const [resumeGoogleCheckout] = useState((googleResult === 'success' || reorderNote !== null) && items.length > 0)
   const [checkoutBusy, setCheckoutBusy] = useState(resumeGoogleCheckout)
   const [checkoutError, setCheckoutError] = useState('')
   const [address, setAddress] = useState<Address>(emptyAddress)
   const [addressErrors, setAddressErrors] = useState<AddressErrors>({})
   const [addressChoice, setAddressChoice] = useState<string | null>(null)
   const [storeAddress, setStoreAddress] = useState(false)
-  const [simulatePayment, setSimulatePayment] = useState(false)
+  const [paymentChoice, setPaymentChoice] = useState('offline')
   const [order, setOrder] = useState<Order>()
   const attempt = useRef<{ body: string; key: string } | undefined>(undefined)
   const submitting = useRef(false)
   const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0)
   const tax = Math.round(subtotal * taxRate * 100) / 100
-  const total = subtotal + tax
+  const delivery = mode === 'DELIVERY' && subtotal <= 399 ? 79 : 0
+  const total = subtotal + tax + delivery
+  const [draft, setDraft] = useState('')
+  const [coupon, setCoupon] = useState('')
+  const [quote, setQuote] = useState<Quote>()
+  const [checking, setChecking] = useState(false)
+  const [pricingError, setPricingError] = useState('')
+  const [revision, retry] = useState(0)
+  function apply(code: string) {
+    setChecking(true)
+    setPricingError('')
+    setCheckoutError('')
+    setDraft(code)
+    setCoupon(code)
+    retry(n => n + 1)
+  }
+
+  useEffect(() => {
+    if (step !== 'checkout') return
+    const controller = new AbortController()
+    const { signal } = controller
+    void quoteOrder(items.map(({ id, qty }) => ({ id, quantity: qty })), mode, coupon, signal)
+      .then(result => {
+        if (signal.aborted) return
+        setQuote(result)
+        setChecking(false)
+      })
+      .catch(error => {
+        if (signal.aborted) return
+        setChecking(false)
+        setPricingError(error.message || 'Could not calculate total.')
+      })
+    return () => controller.abort()
+  }, [step, items, mode, coupon, revision])
+
   const choice = addressChoice ?? book.selected?.id ?? 'manual'
   const savedAddress = book.entries?.find(entry => entry.id === choice)
-  const payment = simulatePayment ? 'DEMO' : mode === 'DINE_IN' ? 'AT_STORE' : 'DELIVERY'
+  const payment = mode === 'DELIVERY' && paymentChoice !== 'offline' ? 'DEMO' : mode === 'DINE_IN' ? 'AT_STORE' : 'DELIVERY'
   const loadAddresses = book.load
 
   useEffect(() => {
@@ -342,7 +435,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
   }
 
   async function proceed(location?: OrderLocation, label?: string) {
-    if (!items.length || submitting.current) return
+    if (!items.length || submitting.current || (location && (!quote || checking || !!pricingError))) return
     submitting.current = true
     setCheckoutBusy(true)
     setCheckoutError('')
@@ -350,8 +443,10 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
       const account = await currentAccount()
       if (!account) {
         void book.load(null)
+        apply('')
         setStep('authenticate')
       } else if (location) {
+        if (!quote) return
         if (label && 'address' in location && location.address) {
           const saved = await saveAddress(label, location.address)
           book.add(saved)
@@ -361,6 +456,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
         const receipt = await submitOrder({
           items: items.map(({ id, qty }) => ({ id, quantity: qty })),
           ...location,
+          coupon: quote.coupon ?? undefined, expectedTotalPaise: quote.totalPaise,
           payment,
         }, attempt.current, value => { attempt.current = value })
         setOrder(receipt)
@@ -396,17 +492,34 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
             <Quantity qty={item.qty} name={item.name} onChange={(delta) => change(item, delta)}/></div>
           <strong>{money(item.price * item.qty)}</strong>
         </li>)}</ul>
-        <div className="drawer-footer"><Totals subtotal={subtotal} tax={tax} total={total}/>{checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}<button className="button primary wide" disabled={checkoutBusy} onClick={() => void proceed()}>{checkoutBusy ? 'Please wait…' : 'Continue to checkout'}</button></div>
-      </> : <div className="empty-cart"><Icon name="bag" size={42}/><p>Your cart is empty.</p><a href="#menu" className="button primary" onClick={onClose}>Browse the menu</a></div>)}
+        <div className="drawer-footer"><Totals subtotal={subtotal} tax={tax} total={total} delivery={mode === 'DELIVERY' ? delivery : undefined}/>{checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}<button className="button primary wide" disabled={checkoutBusy} onClick={() => void proceed()}>{checkoutBusy ? 'Please wait…' : 'Continue to checkout'}</button></div>
+      </> : <div className="empty-cart"><Icon name="bag" size={42}/><p>Your cart is empty.</p><a href="#/menu" className="button primary" onClick={onClose}>Browse the menu</a></div>)}
       {step === 'authenticate' && <>
         {googleNotice(googleResult) && <p className="account-notice account-error" role="alert">{googleNotice(googleResult)}</p>}
         <AccountForm googleEnabled={googleEnabled} destination="checkout" initialMfa={googleResult === 'mfa-required'}
           onBack={() => setStep('cart')} onAccount={account => { void book.load(account); setStep('checkout') }}/>
       </>}
       {step === 'checkout' && <form className="checkout" noValidate onSubmit={submitCheckout}>
-        <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => setStep('cart')}>Back to cart</button>
+        <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => { apply(''); setQuote(undefined); setStep('cart') }}>Back to cart</button>
         <p className="demo-note">Demo checkout. Orders are saved and online payments are simulated.</p>
-        <ModeSwitch mode={mode} disabled={checkoutBusy} onChange={next => { onMode(next); setCheckoutError('') }}/>
+        <section className="checkout-addons" aria-label="Add something extra">
+          <h3>Add something extra</h3>
+          <p>Top up your order with a drink or dessert.</p>
+          <div>{['coca-cola', 'sprite', 'lime-soda', 'lava-cake', 'hazelnut-lava'].map(id => {
+            const item = fullMenu.find(product => product.id === id)!
+            const line = items.find(entry => entry.id === id)
+            return <article key={id}><ProductPhoto image={id}/><span><strong>{item.name}</strong><small>{money(item.price)}</small></span>
+              <button type="button" disabled={checkoutBusy || (line?.qty ?? 0) >= 99}
+                onClick={() => {
+                  setChecking(true)
+                  setPricingError('')
+                  change({ id, image: id, name: item.name, price: item.price, qty: 1 }, 1)
+                }}
+                aria-label={'Add ' + item.name}>+ Add</button></article>
+          })}</div>
+        </section>
+        {reorderNote !== null && <p role="status">Items added at current menu prices. {reorderNote}</p>}
+        <p><strong>{mode === 'DINE_IN' ? 'Dine-in' : 'Delivery'}</strong></p>
         {mode === 'DINE_IN' ? <StorePicker selected={storeId} onChange={onStore} disabled={checkoutBusy}/> : <>
           <label className="address-choice">Delivery address
           <select value={choice} disabled={checkoutBusy} onChange={(event) => {
@@ -434,41 +547,105 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
             </div>}
           </>}
         </>}
-        <label className="payment-label">Payment method<select value={simulatePayment ? 'demo' : 'offline'} disabled={checkoutBusy}
-          onChange={event => setSimulatePayment(event.target.value === 'demo')}>
+        <label className="payment-label">Payment method<select value={mode === 'DINE_IN' ? 'offline' : paymentChoice} disabled={checkoutBusy}
+          onChange={event => setPaymentChoice(event.target.value)}>
           <option value="offline">{mode === 'DINE_IN' ? 'Pay at the restaurant' : 'Pay on delivery'}</option>
-          <option value="demo">Simulated online payment</option>
+          {mode === 'DELIVERY' && <>
+            <option value="upi">UPI (demo)</option>
+            <option value="netbanking">Net banking (demo)</option>
+            <option value="card">Card (demo)</option>
+          </>}
         </select></label>
-        <Totals subtotal={subtotal} tax={tax} total={total}/>
+        <div className="coupon-panel">
+          <label htmlFor="coupon">Coupon code</label>
+          <div><input id="coupon" maxLength={24} autoComplete="off" placeholder="Enter code" value={draft} disabled={checkoutBusy}
+            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); apply(draft.trim().toUpperCase()) } }}
+            onChange={event => setDraft(event.target.value.toUpperCase())}/>
+            <button type="button" className="button secondary" disabled={checkoutBusy} onClick={() => apply(draft.trim().toUpperCase())}>Apply</button>
+            {(draft || coupon) && <button type="button" disabled={checkoutBusy} className="text-button" onClick={() => apply('')}>Clear</button>}
+          </div>
+          <details className="coupon-picker">
+            <summary>See all coupons</summary>
+            {deals.map(([key, , , terms]) => {
+              const reason = quote?.unavailable?.[key]
+              return <button key={key} type="button"
+                disabled={checkoutBusy || checking || !quote?.unavailable || Boolean(reason)}
+                onClick={event => { apply(key); event.currentTarget.closest('details')?.removeAttribute('open') }}>
+                <strong>{key}</strong> {terms}
+                {reason && <span>{reason}</span>}
+              </button>
+            })}
+          </details>
+          {draft.trim() && draft.trim() !== coupon && <small>Only applied coupons count towards the total.</small>}
+          {!checking && quote?.couponError && <p role="status" className="account-error">{quote.couponError} No coupon applied. You can still place your order.</p>}
+          {pricingError && <p role="alert" className="account-error">{pricingError} <button type="button" className="text-button" onClick={() => apply(draft.trim())}>Retry</button></p>}
+          {(checking || !quote) && !pricingError && <small role="status">Checking total…</small>}
+          {!checking && quote?.coupon && <small role="status">{quote.coupon} applied. You save {money(quote.discountPaise / 100)}.</small>}
+        </div>
+        {quote ? <ReceiptTotals bill={quote} delivery={mode === 'DELIVERY'}/> :
+          <Totals subtotal={subtotal} tax={tax} total={total} delivery={mode === 'DELIVERY' ? delivery : undefined}/>}
         {checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}
-        <button className="button primary wide" type="submit" disabled={checkoutBusy}>{checkoutBusy ? 'Please wait…' : payment === 'DEMO' ? 'Simulate payment & place order' : 'Place order'}</button>
+        <button className="button primary wide" type="submit" disabled={checkoutBusy || !quote || checking || !!pricingError}>{checkoutBusy ? 'Please wait…' : payment === 'DEMO' ? 'Simulate payment & place order' : 'Place order'}</button>
       </form>}
       {step === 'success' && order && <div className="empty-cart order-success">
         <div className="success-icon"><Icon name="check" size={36}/></div><p role="status">Thanks for ordering!</p>
         <small className="order-reference">Order {order.orderNumber}</small>
         {order.destination && <small>{order.destination.mode === 'DINE_IN' ? 'Dine-in · ' + order.destination.name : 'Delivery'}<br/>{addressLine(order.destination)}</small>}
-        <Totals subtotal={order.subtotalPaise / 100} tax={order.taxPaise / 100} total={order.totalPaise / 100}/>
+        <ReceiptTotals bill={order} delivery={order.destination?.mode === 'DELIVERY'}/>
         <button type="button" className="button primary" onClick={onViewOrders}>View my orders</button>
-        <a className="button secondary" href="#menu" onClick={onClose}>Back to menu</a>
+        <a className="button secondary" href="#/menu" onClick={onClose}>Back to menu</a>
       </div>}
     </div>
   </dialog>
 }
 
-function Totals({ subtotal, tax, total }: { subtotal: number; tax: number; total: number }) {
-  return <dl className="totals"><div><dt>Subtotal</dt><dd>{money(subtotal)}</dd></div><div><dt>Tax ({taxRate * 100}%)</dt><dd>{money(tax)}</dd></div><div className="grand-total"><dt>Total</dt><dd>{money(total)}</dd></div></dl>
+function ReceiptTotals({ bill, delivery }: { bill: Bill; delivery: boolean }) {
+  return <Totals subtotal={bill.subtotalPaise / 100} tax={bill.taxPaise / 100} total={bill.totalPaise / 100}
+    delivery={delivery ? bill.deliveryPaise / 100 : undefined} discount={bill.discountPaise / 100} code={bill.coupon}/>
 }
 
-function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToken, onResetDone, book, startOnAddresses }: {
+function Totals({ subtotal, tax, total, delivery, discount = 0, code }: {
+  subtotal: number; tax: number; total: number; delivery?: number; discount?: number; code?: string | null
+}) {
+  return <dl className="totals">
+    <div><dt>Subtotal</dt><dd>{money(subtotal)}</dd></div>
+    {discount > 0 && <div className="menu-savings"><dt>{code}</dt><dd>−{money(discount)}</dd></div>}
+    <div><dt>Tax ({taxRate * 100}%)</dt><dd>{money(tax)}</dd></div>
+    {delivery !== undefined && <div><dt>Delivery fee</dt><dd>{delivery ? money(delivery) : 'Free'}</dd></div>}
+    <div className="grand-total"><dt>Total</dt><dd>{money(total)}</dd></div>
+  </dl>
+}
+
+function displayBirthDate(account: Account) {
+  if (account.birthDate) {
+    return new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(account.birthDate))
+  }
+  if (!account.birthdayMd) return 'Not set'
+  const month = Math.floor(account.birthdayMd / 100)
+  const day = account.birthdayMd % 100
+  return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(2000, month - 1, day)))
+}
+
+function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToken, onResetDone, book, startOnAddresses, startOnOrders, onReorder }: {
   onClose: () => void; googleEnabled: boolean; googleResult?: string
-  resetToken: string | null; onResetDone: () => void; mfaAvailable: boolean; book: AddressBook; startOnAddresses: boolean
+  resetToken: string | null; onResetDone: () => void; mfaAvailable: boolean; book: AddressBook; startOnAddresses: boolean; startOnOrders: boolean; onReorder: (result: Awaited<ReturnType<typeof reorder>>) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [account, setAccount] = useState<Account | null>(null)
   const [loading, setLoading] = useState(true)
   const [signingOut, setSigningOut] = useState(false)
-  const [section, setSection] = useState<'orders' | 'settings' | 'addresses'>(googleResult === 'linked'
-    ? 'settings' : startOnAddresses ? 'addresses' : 'orders')
+  const [section, setSection] = useState<'overview' | 'orders' | 'settings' | 'addresses'>(googleResult === 'linked'
+    ? 'settings' : startOnAddresses ? 'addresses' : startOnOrders ? 'orders' : 'overview')
+  const [latestBirthDate] = useState(() => new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date()))
+  const [profilePhoneError, setProfilePhoneError] = useState('')
+  const [editingProfile, setEditingProfile] = useState(false)
+  const [pendingEmail, setPendingEmail] = useState('')
+  const [profileBusy, setProfileBusy] = useState(false)
+  const [profileMessage, setProfileMessage] = useState('')
+  const [resettingPassword, setResettingPassword] = useState(false)
   const [justSignedIn, setJustSignedIn] = useState(googleResult === 'success')
   const [addingAddress, setAddingAddress] = useState(false)
   const [error, setError] = useState('')
@@ -493,7 +670,7 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
     try {
       await authAction('logout')
       setAccount(null)
-      setSection('orders')
+      setSection('overview')
       setAddingAddress(false)
       setJustSignedIn(false)
       void book.load(null)
@@ -555,6 +732,9 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
             <div><strong>{account.name}</strong><small>{account.email}</small></div>
           </div>
           <div className="customer-nav" role="group" aria-label="Account sections">
+            <button type="button" aria-pressed={visibleSection === 'overview'} onClick={() => chooseSection('overview')}>
+              <Icon name="account" size={19}/> My profile
+            </button>
             <button type="button" aria-pressed={visibleSection === 'orders'} onClick={() => chooseSection('orders')}>
               <Icon name="receipt" size={19}/> My orders
             </button>
@@ -570,7 +750,89 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
           </button>
         </aside>
         <div className="customer-content">
-          <div hidden={visibleSection !== 'orders'}><OrderHistory onBrowse={onClose}/></div>
+          <section hidden={visibleSection !== 'overview'} className="customer-settings">
+            <h3>My profile</h3>
+            <div className="customer-setting">
+              {pendingEmail ? <form className="account-form" onSubmit={async event => {
+                event.preventDefault()
+                const code = String(new FormData(event.currentTarget).get('code'))
+                setProfileBusy(true)
+                setProfileMessage('')
+                try {
+                  setAccount(await verifyProfileEmail(code))
+                  setPendingEmail('')
+                  setEditingProfile(false)
+                  setProfileMessage('Profile saved.')
+                } catch (failure) {
+                  setProfileMessage(failure instanceof Error ? failure.message : 'Could not verify email.')
+                } finally { setProfileBusy(false) }
+              }}>
+                <p>Enter the code sent to {pendingEmail}.</p>
+                <label>Verification code<input name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" required/></label>
+                <button className="button primary" disabled={profileBusy}>Verify email</button>
+                <button className="text-button" type="button" disabled={profileBusy} onClick={() => { setPendingEmail(''); setProfileMessage('') }}>Back</button>
+              </form> : !editingProfile ? <>
+                <dl className="profile-values">
+                  <div><dt>Full name</dt><dd>{account.name}</dd></div>
+                  <div><dt>Email</dt><dd>{account.email}</dd></div>
+                  <div><dt>Phone number</dt><dd>{account.phone || 'Not set'}</dd></div>
+                  <div><dt>Date of birth</dt><dd>{displayBirthDate(account)}</dd></div>
+                </dl>
+                <button className="button secondary" type="button" onClick={() => {
+                  setEditingProfile(true)
+                  setProfileMessage('')
+                  setProfilePhoneError('')
+                }}>Edit profile</button>
+              </> : <form className="account-form" onSubmit={async event => {
+                event.preventDefault()
+                const values = new FormData(event.currentTarget)
+                const email = String(values.get('email')).trim()
+                const rawPhone = String(values.get('phone')).trim()
+                const phone = rawPhone.replace(/[ ().-]/g, '')
+                if (rawPhone && !/^\+?[0-9]{10,15}$/.test(phone)) {
+                  setProfilePhoneError('Enter a mobile number with 10 to 15 digits, or leave it blank.')
+                  event.currentTarget.querySelector<HTMLInputElement>('[name="phone"]')?.focus()
+                  return
+                }
+                setProfilePhoneError('')
+                setProfileBusy(true)
+                setProfileMessage('')
+                try {
+                  const birthDate = String(values.get('birthDate') ?? '') || undefined
+                  const result = await updateProfile(String(values.get('name')).trim(), phone, email, birthDate)
+                  if ('verificationRequired' in result) setPendingEmail(email)
+                  else {
+                    setAccount(result)
+                    setEditingProfile(false)
+                    setProfileMessage('Profile saved.')
+                  }
+                } catch (failure) {
+                  setProfileMessage(failure instanceof Error ? failure.message : 'Could not save profile.')
+                } finally { setProfileBusy(false) }
+              }} key={account.email + editingProfile}>
+                <label>Full name<input name="name" autoComplete="name" required maxLength={100} defaultValue={account.name}/></label>
+                <label>Email<input name="email" autoComplete="email" type="email" required maxLength={254} defaultValue={account.email}/></label>
+                <label>Phone number<input name="phone" autoComplete="tel" type="tel" maxLength={32} defaultValue={account.phone ?? ''}
+                  aria-invalid={!!profilePhoneError} aria-describedby={profilePhoneError ? 'profile-phone-error' : 'profile-phone-help'}
+                  onChange={() => setProfilePhoneError('')}/>
+                  {profilePhoneError ? <small id="profile-phone-error" className="account-error" role="alert">{profilePhoneError}</small>
+                    : <small id="profile-phone-help">Enter all 10 digits for an Indian mobile number. +91 is optional.</small>}
+                </label>
+                {!account.birthdayMd && !account.birthDate ? <label>Date of birth
+                  <input name="birthDate" type="date" autoComplete="bday" min="0001-01-01" max={latestBirthDate}/>
+                  <small>Check your date before saving. Your birthday can be set once.</small>
+                </label> : <dl className="profile-values"><div><dt>Date of birth</dt><dd>{displayBirthDate(account)}</dd></div></dl>}
+                <button className="button primary" disabled={profileBusy}>Save profile</button>
+                <button className="text-button" type="button" disabled={profileBusy} onClick={() => { setEditingProfile(false); setProfileMessage('') }}>Cancel</button>
+              </form>}
+              {profileMessage && <p role="status">{profileMessage}</p>}
+            </div>
+            <div className="customer-setting"><h4>Password</h4>
+              {resettingPassword ? <ForgotPassword initialEmail={account.email} onBack={() => setResettingPassword(false)}/> :
+                <button className="button secondary" type="button" onClick={() => setResettingPassword(true)}>Send password reset link</button>}
+            </div>
+          </section>
+          <div hidden={visibleSection !== 'orders'}><OrderHistory onBrowse={onClose} onReorder={onReorder}/></div>
           <section hidden={visibleSection !== 'addresses'} className="customer-addresses" aria-labelledby="saved-address-title">
             <h3 id="saved-address-title">{addressPrompt ? 'Save your first delivery address' : 'Delivery addresses'}</h3>
             {addingAddress || addressPrompt ? <SavedAddressForm name={account.name}
@@ -598,9 +860,41 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
   </dialog>
 }
 
+const year = new Date().getFullYear()
+const pages = { home: 'Home', menu: 'Menu', deals: 'Deals', builder: 'Build your own' }
+
+function currentPage(): keyof typeof pages {
+  const key = window.location.hash.replace(/^#\/?/, '')
+  if (['offers', 'deals/party', 'deals/birthday'].includes(key)) return 'deals'
+  return key === 'menu' || key === 'deals' || key === 'builder' ? key : 'home'
+}
+
 export default function App() {
-  const [items, setItems] = useState<Line[]>(savedCart)
   const [menuCategory, setMenuCategory] = useState<MenuCategory>('all')
+  const header = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      document.documentElement.style.setProperty('--storefront-top', entry.target.getBoundingClientRect().height + 'px')
+    })
+    if (header.current) observer.observe(header.current)
+    return () => observer.disconnect()
+  }, [])
+  const [page, setPage] = useState(currentPage)
+  useEffect(() => {
+    function navigate() {
+      if (window.location.hash.startsWith(resetLinkPrefix)) return
+      setPage(currentPage())
+      setMenuCategory('all')
+      if (!window.location.hash.startsWith('#/deals/')) window.scrollTo({ top: 0, behavior: 'instant' })
+      document.getElementById('main')?.focus({ preventScroll: true })
+    }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
+  useEffect(() => {
+    document.title = pages[page] + ' | Slice House'
+  }, [page])
+  const [items, setItems] = useState<Line[]>(savedCart)
   const [mode, setMode] = useState<Fulfillment>(() => {
     try { return localStorage.getItem('slice-house-fulfillment') === 'DINE_IN' ? 'DINE_IN' : 'DELIVERY' }
     catch { return 'DELIVERY' }
@@ -612,6 +906,7 @@ export default function App() {
     } catch { return '' }
   })
   const [locationOpen, setLocationOpen] = useState(false)
+  const [profileOrders, setProfileOrders] = useState(false)
   const [profileAddresses, setProfileAddresses] = useState(false)
   const book = useAddressBook()
   const loadAddresses = book.load
@@ -621,6 +916,7 @@ export default function App() {
   const [resetToken, setResetToken] = useState(() => window.location.hash.startsWith(resetLinkPrefix)
     ? window.location.hash.slice(resetLinkPrefix.length) : null)
   const [googleCallback, setGoogleCallback] = useState(googleReturn)
+  const [reorderNote, setReorderNote] = useState<string | null>(null)
   const [cartOpen, setCartOpen] = useState(resetToken === null && googleCallback?.destination === 'checkout')
   const [profileOpen, setProfileOpen] = useState(resetToken !== null || googleCallback?.destination === 'profile')
   const [providers, setProviders] = useState({ google: false, mfa: false })
@@ -678,9 +974,9 @@ export default function App() {
   function change(line: Line, delta: number) {
     setItems((current) => {
       const existing = current.find((item) => item.id === line.id)
-      if (!existing) return delta > 0 ? [...current, { ...line, qty: 1 }] : current
+      if (!existing) return delta > 0 ? [...current, { ...line, qty: Math.min(delta, 99) }] : current
       const qty = Math.min(existing.qty + delta, 99)
-      return qty > 0 ? current.map((item) => item.id === line.id ? { ...item, qty } : item) :
+      return qty > 0 ? current.map((item) => item.id === line.id ? { ...item, price: line.price, qty } : item) :
         current.filter((item) => item.id !== line.id)
     })
   }
@@ -689,16 +985,20 @@ export default function App() {
     setMenuCategory(category)
   }
 
-  function openProfile(addresses = false) {
+  function openProfile(addresses = false, orders = false) {
+    setProfileOrders(orders)
     setProfileAddresses(addresses)
     setProfileOpen(true)
   }
 
   return <>
-    <a href="#main" className="skip-link">Skip to content</a>
-    <header className="header"><div className="wrap header-inner">
-      <Brand/><nav aria-label="Main navigation"><a href="#menu" onClick={() => selectCategory('all')}>Menu</a>
-        <a href="#menu" onClick={() => selectCategory('combos')}>Offers</a><a href="#builder">Build your own</a></nav>
+    <a href="#main" onClick={event => { event.preventDefault(); document.getElementById('main')?.focus() }} className="skip-link">Skip to content</a>
+    <header ref={header} className="header"><div className="wrap header-inner">
+      <Brand/><nav aria-label="Main navigation">
+        {Object.entries(pages).map(([key, label]) => <a key={key} href={key === 'home' ? '#/' : '#/' + key}
+          aria-current={page === key ? 'page' : undefined}
+          onClick={() => { if (page === key) { selectCategory('all'); window.scrollTo({ top: 0 }) } }}>{label}</a>)}
+      </nav>
       <div className="header-actions">
       <button className="account-trigger" type="button" aria-label="Open account" onClick={() => openProfile()}>
         <Icon name="account" size={21}/><span>My account</span>
@@ -718,19 +1018,46 @@ export default function App() {
         </button>
       </div></div>
     </header>
-    <main id="main"><Hero/><KitchenStory onCategory={selectCategory}/><Menu items={items} change={change}
-      category={menuCategory} selectCategory={selectCategory}/>
-      <Builder add={change}/></main>
-    <footer className="footer"><div className="wrap footer-inner"><Brand/><a href="#menu" onClick={() => selectCategory('all')}>Menu</a><a href="#builder">Build your own</a><a href="#top">Back to top</a></div></footer>
+    <main id="main" tabIndex={-1}>
+      {page === 'home' ? <KitchenStory/> : page === 'builder' ? <Builder add={change}/> :
+        page === 'deals' ? <Deals items={items} change={change} openCart={() => setCartOpen(true)}/> :
+        <Menu items={items} change={change} category={menuCategory} selectCategory={selectCategory}/>}
+    </main>
+    <footer className="house-footer">
+      <div className="wrap">
+        <div className="house-columns">
+          <div><Brand/><p>Vijayawada, Hyderabad, Bengaluru,<br/>Pune &amp; Chennai</p></div>
+          <div><strong>Order</strong><a href="#/menu">Full menu</a><a href="#/builder">Build your own pizza</a></div>
+          <div><strong>Deals</strong><a href="#/deals">All coupons</a><a href="#/deals/party">Party packs</a><a href="#/deals/birthday">Birthday terms</a></div>
+          <div><strong>Your visit</strong>
+            <button onClick={() => setLocationOpen(true)}>{mode === 'DINE_IN' ? 'Choose restaurant' : 'Delivery address'}</button>
+            <button onClick={() => openProfile()}>My account</button>
+            <button onClick={() => setCartOpen(true)}>View cart ({count})</button>
+          </div>
+        </div>
+        <div className="house-base"><span>&copy; {year} Slice House</span>
+          <button onClick={() => window.scrollTo({ top: 0 })}>Back to top &uarr;</button></div>
+      </div>
+    </footer>
     {locationOpen && <LocationPicker book={book} mode={mode} onMode={setMode} storeId={storeId} onStore={setStoreId}
       onClose={() => setLocationOpen(false)} onSignIn={() => { setLocationOpen(false); openProfile(true) }}/>}
     {profileOpen && <Profile key={resetToken === null ? 'account' : 'reset'} googleEnabled={providers.google}
       mfaAvailable={providers.mfa} googleResult={googleCallback?.result} resetToken={resetToken} book={book}
-      startOnAddresses={profileAddresses} onResetDone={() => setResetToken(null)}
+      onReorder={({ items: available, skipped }) => {
+        for (const item of available) {
+          if (!item.productId) continue
+          change({ id: item.productId, name: item.name, price: item.unitPaise / 100, qty: item.quantity,
+            image: item.productId.startsWith('custom:') ? 'cheese-pizza' : item.productId }, item.quantity)
+        }
+        setReorderNote(skipped.length ? 'Unavailable or unrecognized: ' + skipped.join(', ') + '.' : '')
+        setProfileOpen(false)
+        setCartOpen(true)
+      }}
+      startOnAddresses={profileAddresses} startOnOrders={profileOrders} onResetDone={() => setResetToken(null)}
       onClose={() => { setResetToken(null); setGoogleCallback(null); setProfileOpen(false) }}/>}
     {cartOpen && <Cart items={items} googleEnabled={providers.google} googleResult={googleCallback?.result}
-      book={book} mode={mode} onMode={setMode} storeId={storeId} onStore={setStoreId}
-      onClose={() => { setGoogleCallback(null); setCartOpen(false) }} change={change} clear={() => setItems([])}
-      onViewOrders={() => { setGoogleCallback(null); setCartOpen(false); openProfile() }}/>}
+      book={book} mode={mode} reorderNote={reorderNote} storeId={storeId} onStore={setStoreId}
+      onClose={() => { setReorderNote(null); setGoogleCallback(null); setCartOpen(false) }} change={change} clear={() => setItems([])}
+      onViewOrders={() => { setGoogleCallback(null); setCartOpen(false); setReorderNote(null); openProfile(false, true) }}/>}
   </>
 }

@@ -1,13 +1,12 @@
-import { Component, lazy, Suspense, useRef } from 'react'
+import { Component, lazy, Suspense, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { motion, useInView, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react'
+import { motion, useMotionValueEvent, useInView, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react'
 import { asset } from './menu'
-import type { MenuCategory } from './menu'
 
 const KitchenScene = lazy(() => import('./KitchenScene'))
 
 function KitchenStill() {
-  return <div className="kitchen-still"><img src={asset('garden')} alt="" loading="lazy"/></div>
+  return <div className="kitchen-still"><img src={asset('cheese-pull-hero')} alt="" loading="lazy"/></div>
 }
 
 class KitchenFallback extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -22,34 +21,50 @@ class KitchenFallback extends Component<{ children: ReactNode }, { failed: boole
   }
 }
 
-export default function KitchenStory({ onCategory }: { onCategory: (category: MenuCategory) => void }) {
+const chapters = [
+  [0, 'Dough', 'It starts', 'with dough.'],
+  [.105, 'Tomato', 'One slow', 'spiral.'],
+  [.19, 'Mozzarella', 'Let it', 'snow.'],
+  [.275, 'Toppings', 'A little', 'colour.'],
+  [.405, 'Oven', 'Into', 'the fire.'],
+  [.655, 'Table', 'Hot out', 'of the oven.'],
+  [.825, 'First slice', 'Make it', 'stretch.'],
+] as const
+
+export default function KitchenStory() {
   const section = useRef<HTMLElement>(null)
   const reduced = useReducedMotion()
   const near = useInView(section, { margin: '300px 0px', once: true })
   const { scrollYProgress } = useScroll({ target: section, offset: ['start start', 'end end'] })
-  const progress = useSpring(scrollYProgress, { stiffness: 80, damping: 24, mass: .8 })
-  const prep = useTransform(progress, [0, .06, .24, .31], [1, 1, 1, 0])
-  const bake = useTransform(progress, [.36, .45, .61, .68], [0, 1, 1, 0])
-  const serve = useTransform(progress, [.74, .84, 1], [0, 1, 1])
+  const progress = useSpring(scrollYProgress, { stiffness: 120, damping: 24, mass: .65 })
+  const [step, setStep] = useState(0)
+  useMotionValueEvent(progress, 'change', value => {
+    setStep(chapters.reduce<number>((last, [start], index) => value >= start ? index : last, 0))
+  })
+  const backgroundColor = useTransform(progress,
+    [0,.09,.12,.175,.205,.26,.29,.36,.41],
+    ['#fff1da','#fff1da','#bb321d','#bb321d','#ffedcb','#ffedcb','#22533d','#22533d','#1b110d'])
+  const [, label, line, accent] = chapters[reduced ? 6 : step]
 
   return <section className={'kitchen-story' + (reduced ? ' kitchen-reduced' : '')} ref={section} aria-label="From dough to table">
-    <div className="kitchen-viewport">
-    <div className="kitchen-scene" aria-hidden="true">
-      {near && !reduced
-        ? <KitchenFallback><Suspense fallback={<KitchenStill/>}><KitchenScene progress={progress}/></Suspense></KitchenFallback>
-        : <KitchenStill/>}
-    </div>
-    <div className="wrap kitchen-overlays">
-      {!reduced && <div className="kitchen-beats" aria-hidden="true">
-        <motion.span style={{ opacity: prep }}>Good things<br/>start from scratch.</motion.span>
-        <motion.span style={{ opacity: bake }}>A little fire.<br/>A lot of flavour.</motion.span>
-        <motion.span style={{ opacity: serve }}>From our oven.<br/>To your first slice.</motion.span>
-      </div>}
-      <div className="kitchen-links">
-        <a className="kitchen-menu-link" href="#menu" onClick={() => onCategory('all')}>Go to menu <span aria-hidden="true">↗</span></a>
-        <a className="button kitchen-combos" href="#menu" onClick={() => onCategory('combos')}>View combos</a>
+    <motion.div className="kitchen-viewport" data-stage={step} style={{ backgroundColor }}>
+      <div className="kitchen-scene" aria-hidden="true">
+        {near && !reduced
+          ? <KitchenFallback><Suspense fallback={<KitchenStill/>}><KitchenScene progress={progress}/></Suspense></KitchenFallback>
+          : <KitchenStill/>}
       </div>
-    </div>
-    </div>
+      <div className="wrap chapter">
+        <motion.div key={label} initial={reduced ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .28, ease: 'easeOut' }}>
+          <strong>{reduced ? 'SLICE HOUSE' : '0' + (step + 1) + ' / 07  /  ' + label}</strong>
+          <h1>{line}<br/><em>{accent}</em></h1>
+        </motion.div>
+        <a className="button" href="#/menu">Order now <span aria-hidden="true">&rarr;</span></a>
+      </div>
+      {!reduced && <div className="wrap journey-track">
+        <span>{step === 6 ? 'Enjoy your slice' : 'Scroll to cook \u2193'}</span>
+        <div><motion.i style={{ scaleX: progress }}/></div>
+        <a href="#/deals">View deals &#8599;</a>
+      </div>}
+    </motion.div>
   </section>
 }

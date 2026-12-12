@@ -2,14 +2,26 @@ import { csrfHeaders } from './auth'
 import { parseAddressErrors } from './checkoutAddress'
 import type { Address, AddressErrors } from './checkoutAddress'
 
-type OrderItem = { name: string; description: string; quantity: number; unitPaise: number }
-export type Order = {
-  orderNumber: string
-  placedAt: string
-  payment: 'DELIVERY' | 'AT_STORE' | 'DEMO'
+type OrderItem = { productId: string | null; name: string; description: string; quantity: number; unitPaise: number }
+export type Bill = {
+  coupon: string | null
+  discountPaise: number
+  deliveryPaise: number
   subtotalPaise: number
   taxPaise: number
   totalPaise: number
+}
+
+export type Quote = Bill & {
+  unavailable: Record<string, string>
+  birthdayMissing: boolean
+  couponError: string | null
+}
+
+export type Order = Bill & {
+  orderNumber: string
+  placedAt: string
+  payment: 'DELIVERY' | 'AT_STORE' | 'DEMO'
   items: OrderItem[]
   destination?: { mode: 'DELIVERY' | 'DINE_IN'; storeId: string | null; name: string; street: string; city: string; pin: string }
 }
@@ -19,6 +31,8 @@ export type OrderLocation =
   | { fulfillment: 'DINE_IN'; storeId: string }
 
 type Checkout = {
+  coupon?: string
+  expectedTotalPaise: number
   items: { id: string; quantity: number }[]
   payment: Order['payment']
 } & OrderLocation
@@ -70,4 +84,16 @@ export async function submitOrder(checkout: Checkout, attempt: { body: string; k
 export async function orderHistory(before?: number, signal?: AbortSignal) {
   const response = await fetch('/api/orders' + (before ? '?before=' + before : ''), { cache: 'no-store', signal })
   return orderResponse<{ orders: Order[]; next: number | null }>(response)
+}
+
+export async function quoteOrder(items: Checkout['items'], fulfillment: 'DELIVERY' | 'DINE_IN', coupon: string, signal: AbortSignal) {
+  return orderResponse<Quote>(await fetch('/api/orders/quote', {
+    method: 'POST', signal, cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
+    body: JSON.stringify({ items, fulfillment, coupon }),
+  }))
+}
+
+export async function reorder(orderNumber: string, signal: AbortSignal) {
+  return orderResponse<{ items: OrderItem[]; skipped: string[] }>(await fetch('/api/orders/' + encodeURIComponent(orderNumber) + '/reorder', { cache: 'no-store', signal }))
 }

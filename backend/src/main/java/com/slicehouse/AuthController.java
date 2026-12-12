@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -28,6 +29,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -43,11 +45,12 @@ class AuthController {
     private final AuthenticationManager authentication;
     private final CustomerSessions sessions;
     private final TwoFactorFlow twoFactor;
+    private final OrderService orders;
     private final ObjectProvider<JavaMailSender> mail;
     private final String sender;
 
     AuthController(JdbcTemplate database, PasswordEncoder passwords, AuthRateLimits limits,
-                   AuthenticationManager authentication, CustomerSessions sessions, TwoFactorFlow twoFactor, ObjectProvider<JavaMailSender> mail,
+                   AuthenticationManager authentication, CustomerSessions sessions, TwoFactorFlow twoFactor, OrderService orders, ObjectProvider<JavaMailSender> mail,
                    @Value("${slicehouse.mail.from:}") String sender) {
         this.database = database;
         this.passwords = passwords;
@@ -55,6 +58,7 @@ class AuthController {
         this.authentication = authentication;
         this.sessions = sessions;
         this.twoFactor = twoFactor;
+        this.orders = orders;
         this.mail = mail;
         this.sender = sender;
     }
@@ -67,6 +71,101 @@ class AuthController {
     @GetMapping("/me")
     Account me(Authentication user) {
         return findAccount(user.getName()).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+    }
+
+    @PostMapping("/profile")
+    @Transactional
+    Object updateProfile(Authentication user, @Valid @RequestBody ProfileUpdate update, HttpServletRequest request) {
+        String email = normalize(update.email());
+        String phone = update.phone().replaceAll("[ ().-]", "");
+        if (!update.phone().isBlank() && !phone.matches("[+]?[0-9]{10,15}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Enter a mobile number with 10 to 15 digits, or leave it blank.");
+        }
+        if (!email.equals(user.getName())) {
+            if (!sessions.isRecentlyAuthenticated(user, request)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Sign out and sign back in before changing your email.");
+            }
+            limits.check("change-email", user.getName(), 5);
+            limits.check("change-email-target", email, 5);
+            if (findAccount(email).isPresent()) throw emailUnavailable();
+            JavaMailSender transport = mail.getIfAvailable();
+            if (transport == null || sender.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Verification email is unavailable.");
+            }
+            String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
+            var message = new SimpleMailMessage();
+            message.setFrom(sender);
+            message.setTo(email);
+            message.setSubject("Confirm your new Slice House email");
+            message.setText("Your verification code is " + code + ". It expires in 10 minutes.");
+            var session = request.getSession();
+            synchronized (session) {
+                session.removeAttribute("profileEmailChange");
+                try {
+                    transport.send(message);
+                } catch (MailException exception) {
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Could not send a verification email.");
+                }
+                session.setAttribute("profileEmailChange", new EmailChange(user.getName(), email,
+                        update.name().strip(), phone, update.birthDate(), passwords.encode(code), Instant.now().plusSeconds(600)));
+            }
+            return Map.of("verificationRequired", true);
+        }
+        request.getSession().removeAttribute("profileEmailChange");
+        database.update("UPDATE customer_account SET display_name = ?, phone = ? WHERE email = ?",
+                update.name().strip(), phone, user.getName());
+        orders.saveProfileBirthday(user.getName(), update.birthDate());
+        return me(user);
+    }
+
+    @PostMapping("/profile/verify-email")
+    @Transactional
+    Account verifyProfileEmail(Authentication user, @Valid @RequestBody Verification body,
+                               HttpServletRequest request, HttpServletResponse response) {
+        var session = request.getSession();
+        synchronized (session) {
+            if (!(session.getAttribute("profileEmailChange") instanceof EmailChange change)
+                    || !change.oldEmail.equals(user.getName()) || !Instant.now().isBefore(change.expires)
+                    || change.attempts >= MAX_CODE_ATTEMPTS || !sessions.isCurrent(user)) throw invalidCode();
+            change.attempts++;
+            if (!passwords.matches(body.code(), change.codeHash)) throw invalidCode();
+            session.removeAttribute("profileEmailChange");
+            long version = ((CustomerSessions.Principal) user.getPrincipal()).version();
+            try {
+                if (database.update("""
+                        UPDATE customer_account SET email = ?, display_name = ?, phone = ?, session_version = session_version + 1
+                        WHERE email = ? AND session_version = ?
+                        """, change.email, change.name, change.phone, change.oldEmail, version) != 1) throw invalidCode();
+            } catch (DuplicateKeyException exception) {
+                throw emailUnavailable();
+            }
+            orders.saveProfileBirthday(change.email, change.birthDate);
+            var account = findAccount(change.email).orElseThrow();
+            database.update("DELETE FROM password_reset WHERE customer_id = ?", Long.parseLong(account.id()));
+            sessions.start(sessions.identity(change.email, version + 1), request, response);
+            return account;
+        }
+    }
+
+    private static ResponseStatusException emailUnavailable() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "This email address is already in use.");
+    }
+
+    private static final class EmailChange {
+        final String oldEmail, email, name, phone, codeHash;
+        final LocalDate birthDate;
+        final Instant expires;
+        int attempts;
+        EmailChange(String oldEmail, String email, String name, String phone, LocalDate birthDate, String codeHash, Instant expires) {
+            this.oldEmail = oldEmail;
+            this.email = email;
+            this.name = name;
+            this.phone = phone;
+            this.birthDate = birthDate;
+            this.codeHash = codeHash;
+            this.expires = expires;
+        }
     }
 
     @PostMapping("/login")
@@ -157,10 +256,12 @@ class AuthController {
     private Optional<Account> findAccount(String email) {
         return database.query("""
                 SELECT account.id, account.display_name, account.email, identity_link.subject IS NOT NULL AS google_linked,
-                       EXISTS(SELECT 1 FROM customer_mfa factor WHERE factor.customer_id = account.id) AS mfa_enabled
+                       EXISTS(SELECT 1 FROM customer_mfa factor WHERE factor.customer_id = account.id) AS mfa_enabled,
+                       account.phone, account.birthday_md, account.birth_date
                 FROM customer_account account LEFT JOIN google_identity identity_link ON identity_link.customer_id = account.id
                 WHERE account.email = ?
-                """, (row, index) -> new Account(row.getString(1), row.getString(2), row.getString(3), row.getBoolean(4), row.getBoolean(5)), email)
+                """, (row, index) -> new Account(row.getString(1), row.getString(2), row.getString(3), row.getBoolean(4), row.getBoolean(5),
+                        row.getString(6), row.getObject(7, Integer.class), row.getObject(8, LocalDate.class)), email)
                 .stream().findFirst();
     }
 
@@ -172,7 +273,10 @@ class AuthController {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, "That code is invalid or expired. Check your email or request a new code.");
     }
 
-    record Account(String id, String name, String email, boolean googleLinked, boolean mfaEnabled) {}
+    record Account(String id, String name, String email, boolean googleLinked, boolean mfaEnabled, String phone, Integer birthdayMd, LocalDate birthDate) {}
+    record ProfileUpdate(@NotBlank @Size(max = 100) String name,
+                         @NotBlank @Email @Size(max = 254) String email,
+                         @jakarta.validation.constraints.NotNull @Size(max = 32) String phone, LocalDate birthDate) {}
     record Login(@NotBlank @Email @Size(max = 254) String email,
                  @NotBlank @Size(max = 128) String password) {}
     record Registration(@NotBlank @Size(max = 100) String name,

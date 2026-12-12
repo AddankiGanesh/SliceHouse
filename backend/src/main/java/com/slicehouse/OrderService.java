@@ -7,6 +7,13 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.time.LocalDate;
+import java.time.MonthDay;
+import java.time.ZoneId;
+import java.time.DayOfWeek;
+import java.util.Locale;
+import java.util.Map;
+import java.util.HashMap;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
@@ -44,7 +51,7 @@ class OrderService {
         String requestHash = fingerprint(checkout);
         var existing = database.query("""
                 SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise,
-                       fulfillment, store_id, recipient_name, street, city, pin
+                       coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin
                 FROM customer_order WHERE customer_id = ? AND idempotency_key = ?
                 """, OrderService::summary, customer, key.toString()).stream().findFirst();
         if (existing.isPresent()) {
@@ -57,44 +64,145 @@ class OrderService {
 
         var destination = destinations.resolve(customer, checkout);
         var address = destination.address();
-        var items = checkout.items().stream().map(item -> {
-            var pizza = catalog.price(item.id());
-            return new Line(pizza.name(), pizza.description(), item.quantity(), pizza.unitPaise());
-        }).toList();
-        long subtotal = items.stream().mapToLong(line -> line.unitPaise * line.quantity).sum();
-        long tax = catalog.tax(subtotal);
+        var items = lines(checkout.items());
+        var created = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
+        var bill = price(customer, items, destination.mode(), checkout.coupon(), created.atZoneSameInstant(INDIA).toLocalDate());
+        if (bill.couponError() != null) throw rejected(bill.couponError());
+        if (checkout.expectedTotalPaise() != null && checkout.expectedTotalPaise() != bill.totalPaise()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Prices changed. Review your cart and try again.");
+        }
         limits.check("order", Long.toString(customer), 20);
         String orderNumber = UUID.randomUUID().toString();
-        var created = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
         database.update("""
                 INSERT INTO customer_order
                 (order_number, customer_id, idempotency_key, request_hash, placed_at, payment,
-                 recipient_name, phone, street, city, pin, subtotal_paise, tax_paise, total_paise, fulfillment, store_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 recipient_name, phone, street, city, pin, subtotal_paise, tax_paise, total_paise, fulfillment, store_id, coupon, discount_paise, delivery_paise)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, orderNumber, customer, key.toString(), requestHash, created, checkout.payment().name(),
                 address.name(), address.phone(), address.street(), address.city(),
-                address.pin(), subtotal, tax, subtotal + tax, destination.mode().name(), destination.storeId());
+                address.pin(), bill.subtotalPaise(), bill.taxPaise(), bill.totalPaise(), destination.mode().name(),
+                destination.storeId(), bill.coupon(), bill.discountPaise(), bill.deliveryPaise());
         Long id = database.queryForObject("SELECT id FROM customer_order WHERE order_number = ?", Long.class, orderNumber);
         var rows = IntStream.range(0, items.size()).mapToObj(index -> {
             Line line = items.get(index);
-            return new Object[] { id, index, line.name, line.description, line.quantity, line.unitPaise };
+            return new Object[] { id, index, line.name, line.description, line.quantity, line.unitPaise, line.productId };
         }).toList();
         database.batchUpdate("""
-                INSERT INTO order_line (order_id, line_number, pizza_name, description, quantity, unit_paise)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO order_line (order_id, line_number, pizza_name, description, quantity, unit_paise, product_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, rows);
         database.update("INSERT INTO order_confirmation (order_id, next_attempt_at) VALUES (?, ?)", id, created);
 
-        return new Placement(new Receipt(orderNumber, created, checkout.payment().name(), subtotal, tax,
-                subtotal + tax, items, new FulfillmentDetails(destination.mode().name(), destination.storeId(),
+        return new Placement(new Receipt(orderNumber, created, checkout.payment().name(), bill.subtotalPaise(),
+                bill.taxPaise(), bill.totalPaise(), bill.coupon(), bill.discountPaise(), bill.deliveryPaise(), items, new FulfillmentDetails(destination.mode().name(), destination.storeId(),
                 address.name(), address.street(), address.city(), address.pin())), false);
+    }
+
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+
+    record Pricing(long subtotalPaise, long taxPaise, long totalPaise, String coupon,
+                   long discountPaise, long deliveryPaise, Map<String, String> unavailable,
+                   boolean birthdayMissing, String couponError) {}
+
+    private List<Line> lines(List<OrderController.Item> requested) {
+        return requested.stream().map(item -> {
+            var pizza = catalog.price(item.id());
+            return new Line(pizza.name(), pizza.description(), item.quantity(), pizza.unitPaise(), item.id());
+        }).toList();
+    }
+
+    Pricing quote(String email, OrderController.Quote request) {
+        return price(customer(email, false), lines(request.items()), request.fulfillment(),
+                request.coupon(), LocalDate.now(INDIA));
+    }
+
+    void saveBirthday(String email, OrderController.Birthday birthday) {
+        try {
+            MonthDay.of(birthday.month(), birthday.day());
+        } catch (java.time.DateTimeException invalid) {
+            throw rejected("Choose a valid birthday.");
+        }
+        int md = birthday.month() * 100 + birthday.day();
+        if (database.update("UPDATE customer_account SET birthday_md = ? WHERE email = ? AND (birthday_md IS NULL OR birthday_md = ?)",
+                md, email, md) != 1) throw rejected("Your birthday is already set.");
+    }
+
+    void saveProfileBirthday(String email, LocalDate date) {
+        if (date == null) return;
+        if (date.getYear() < 1 || date.isAfter(LocalDate.now(INDIA))) {
+            throw rejected("Choose a valid date of birth.");
+        }
+        int monthDay = date.getMonthValue() * 100 + date.getDayOfMonth();
+        if (database.update("""
+                UPDATE customer_account SET birthday_md = ?, birth_date = ?
+                WHERE email = ? AND (birthday_md IS NULL OR birth_date = ?)
+                """, monthDay, date, email, date) != 1) {
+            throw rejected("Your birthday is already set.");
+        }
+    }
+
+    private Pricing price(long customer, List<Line> items, OrderController.Fulfillment mode, String input, LocalDate today) {
+        long subtotal = items.stream().mapToLong(line -> line.unitPaise * line.quantity).sum();
+        String code = input == null ? "" : input.strip().toUpperCase(Locale.ROOT);
+        var status = database.queryForObject("""
+                SELECT a.birthday_md, COUNT(o.id) AS orders_count,
+                    COUNT(CASE WHEN o.coupon = 'BIRTHDAY' AND o.placed_at >= ? THEN 1 END) AS redeemed
+                FROM customer_account a LEFT JOIN customer_order o ON a.id = o.customer_id
+                WHERE a.id = ? GROUP BY a.id, a.birthday_md
+                """, (row, index) -> new Eligibility(row.getObject("birthday_md", Integer.class),
+                        row.getLong("orders_count"), row.getLong("redeemed") > 0),
+                today.withDayOfYear(1).atStartOfDay(INDIA).toOffsetDateTime(), customer);
+        var unavailable = new HashMap<String, String>();
+        if (status.count() >= 3) unavailable.put("FIRST3", "You’ve already placed three orders.");
+        if (status.count() < 3) {
+            unavailable.put("SAVE5", "Available after three orders.");
+            unavailable.put("BIG10", "Available after three orders.");
+        } else {
+            if (subtotal <= 59900) unavailable.put("SAVE5", "Requires a subtotal above ₹599.");
+            if (subtotal <= 200000) unavailable.put("BIG10", "Requires a subtotal above ₹2,000.");
+        }
+        int weekly = thursday(today, subtotal);
+        if (weekly == 0) unavailable.put("THURSDAY", today.getDayOfWeek() != DayOfWeek.THURSDAY
+                ? "Available on Thursdays in India." : "Requires a subtotal above ₹799.");
+        if (status.birthDate() == null) unavailable.put("BIRTHDAY", "Set your birthday in My Account to check eligibility.");
+        else if (status.redeemed()) unavailable.put("BIRTHDAY", "Already used this year.");
+        else if (status.birthDate() != today.getMonthValue() * 100 + today.getDayOfMonth())
+            unavailable.put("BIRTHDAY", "Available on your birthday in India.");
+
+        int percent = switch (code) {
+            case "" -> 0;
+            case "GANESH50" -> 50;
+            case "FIRST3", "BIG10" -> 10;
+            case "SAVE5" -> 5;
+            case "THURSDAY" -> weekly;
+            case "BIRTHDAY" -> today.getMonthValue();
+            default -> -1;
+        };
+        String error = percent < 0 ? "Unknown coupon." : unavailable.get(code);
+        if (error != null) percent = 0;
+        long discount = (subtotal * percent + 50) / 100;
+        long tax = catalog.tax(subtotal - discount);
+        long delivery = mode == OrderController.Fulfillment.DELIVERY && subtotal <= 39900 ? 7900 : 0;
+        return new Pricing(subtotal, tax, subtotal - discount + tax + delivery,
+                percent == 0 ? null : code, discount, delivery, unavailable, status.birthDate() == null, error);
+    }
+
+    static int thursday(LocalDate today, long subtotal) {
+        if (today.getDayOfWeek() != DayOfWeek.THURSDAY || subtotal <= 79900) return 0;
+        return subtotal > 109900 ? 40 : 30;
+    }
+
+    private record Eligibility(Integer birthDate, long count, boolean redeemed) {}
+
+    private static ResponseStatusException rejected(String reason) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
     }
 
     History history(String email, Long before) {
         long customer = customer(email, false);
         var page = database.query("""
                 SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise,
-                       fulfillment, store_id, recipient_name, street, city, pin
+                       coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin
                 FROM customer_order WHERE customer_id = ? AND id < ?
                 ORDER BY id DESC LIMIT ?
                 """, OrderService::summary, customer, before == null ? Long.MAX_VALUE : before, PAGE_SIZE + 1);
@@ -109,18 +217,47 @@ class OrderService {
                 () -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please sign in again."));
     }
 
+    Reorder reorder(String email, String number) {
+        var ids = database.query("SELECT id FROM customer_order WHERE customer_id = ? AND order_number = ?",
+                (row, index) -> row.getLong(1), customer(email, false), number);
+        if (ids.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found.");
+        var available = new java.util.ArrayList<Line>();
+        var skipped = new java.util.ArrayList<String>();
+        database.query("""
+                SELECT product_id, pizza_name, description, quantity FROM order_line WHERE order_id = ? ORDER BY line_number
+                """, row -> {
+            String name = row.getString(2);
+            String id = row.getString(1);
+            if (id == null) id = catalog.legacyProductId(name, row.getString(3));
+            if (id == null) {
+                skipped.add(name);
+                return;
+            }
+            try {
+                var product = catalog.price(id);
+                available.add(new Line(product.name(), product.description(), row.getInt(4), product.unitPaise(), id));
+            } catch (ResponseStatusException unavailable) {
+                skipped.add(name);
+            }
+        }, ids.get(0));
+        return new Reorder(available, skipped);
+    }
+
+    record Reorder(List<Line> items, List<String> skipped) {}
+
     private Receipt receipt(Summary order) {
         var lines = database.query("""
-                SELECT pizza_name, description, quantity, unit_paise FROM order_line
+                SELECT pizza_name, description, quantity, unit_paise, product_id FROM order_line
                 WHERE order_id = ? ORDER BY line_number
-                """, (row, index) -> new Line(row.getString(1), row.getString(2), row.getInt(3), row.getLong(4)), order.id);
-        return new Receipt(order.number, order.placedAt, order.payment, order.subtotal, order.tax, order.total, lines, order.destination);
+                """, (row, index) -> new Line(row.getString(1), row.getString(2), row.getInt(3), row.getLong(4), row.getString(5)), order.id);
+        return new Receipt(order.number, order.placedAt, order.payment, order.subtotal, order.tax, order.total, order.coupon, order.discount, order.delivery, lines, order.destination);
     }
 
     private static Summary summary(ResultSet row, int index) throws SQLException {
         return new Summary(row.getLong("id"), row.getString("order_number"), row.getString("request_hash"),
                 row.getObject("placed_at", OffsetDateTime.class), row.getString("payment"),
                 row.getLong("subtotal_paise"), row.getLong("tax_paise"), row.getLong("total_paise"),
+                row.getString("coupon"), row.getLong("discount_paise"), row.getLong("delivery_paise"),
                 new FulfillmentDetails(row.getString("fulfillment"), row.getString("store_id"),
                         row.getString("recipient_name"), row.getString("street"), row.getString("city"), row.getString("pin")));
     }
@@ -133,12 +270,12 @@ class OrderService {
         }
     }
 
-    record Line(String name, String description, int quantity, long unitPaise) {}
+    record Line(String name, String description, int quantity, long unitPaise, String productId) {}
     record FulfillmentDetails(String mode, String storeId, String name, String street, String city, String pin) {}
     record Receipt(String orderNumber, OffsetDateTime placedAt, String payment, long subtotalPaise,
-                   long taxPaise, long totalPaise, List<Line> items, FulfillmentDetails destination) {}
+                   long taxPaise, long totalPaise, String coupon, long discountPaise, long deliveryPaise, List<Line> items, FulfillmentDetails destination) {}
     record History(List<Receipt> orders, Long next) {}
     record Placement(Receipt receipt, boolean replayed) {}
     private record Summary(long id, String number, String requestHash, OffsetDateTime placedAt, String payment,
-                           long subtotal, long tax, long total, FulfillmentDetails destination) {}
+                           long subtotal, long tax, long total, String coupon, long discount, long delivery, FulfillmentDetails destination) {}
 }

@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { asset, money } from './menu'
-import { orderHistory } from './orders'
+import { orderHistory, reorder } from './orders'
 import type { Order } from './orders'
 import { addressLine } from './fulfillment'
 
 const dateTime = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
 
-export default function OrderHistory({ onBrowse }: { onBrowse: () => void }) {
+export default function OrderHistory({ onBrowse, onReorder }: { onBrowse: () => void; onReorder: (result: Awaited<ReturnType<typeof reorder>>) => void }) {
   const [orders, setOrders] = useState<Order[]>([])
   const [next, setNext] = useState<number | null>(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
+  const [reordering, setReordering] = useState('')
+  const [reorderMessage, setReorderMessage] = useState('')
+  const reorderRequest = useRef<AbortController | null>(null)
   const active = useRef<AbortController | null>(null)
 
   function load(before?: number) {
@@ -32,14 +35,32 @@ export default function OrderHistory({ onBrowse }: { onBrowse: () => void }) {
 
   useEffect(() => {
     load()
-    return () => active.current?.abort()
+    return () => { active.current?.abort(); reorderRequest.current?.abort() }
   }, [])
+
+  async function repeat(order: Order) {
+    const controller = new AbortController()
+    reorderRequest.current = controller
+    setReordering(order.orderNumber)
+    setReorderMessage('')
+    try {
+      const result = await reorder(order.orderNumber, controller.signal)
+      if (controller.signal.aborted) return
+      if (result.items.length) onReorder(result)
+      else setReorderMessage('None of the items in this order are available to reorder.')
+    } catch (failure) {
+      if (!controller.signal.aborted) setReorderMessage(failure instanceof Error ? failure.message : 'Could not reorder.')
+    } finally {
+      if (!controller.signal.aborted) setReordering('')
+    }
+  }
 
   return <section aria-labelledby="order-history-title" className="order-history">
     <div className="order-history-heading">
       <h3 id="order-history-title">Order history</h3>
       {!!orders.length && <a className="button secondary" href="#menu" onClick={onBrowse}>Order pizza</a>}
     </div>
+    {reorderMessage && <p role="status">{reorderMessage}</p>}
     {busy && <p className="order-history-message" role="status">Loading orders…</p>}
     {error && <p className="account-error" role="alert">{error}</p>}
     {!busy && !error && !orders.length && <div className="order-history-empty">
@@ -75,9 +96,13 @@ export default function OrderHistory({ onBrowse }: { onBrowse: () => void }) {
           </li>)}</ul>
           <dl className="totals">
             <div><dt>Subtotal</dt><dd>{money(order.subtotalPaise / 100)}</dd></div>
+            {order.discountPaise > 0 && <div><dt>{order.coupon}</dt><dd>−{money(order.discountPaise / 100)}</dd></div>}
+            {order.deliveryPaise > 0 && <div><dt>Delivery fee</dt><dd>{money(order.deliveryPaise / 100)}</dd></div>}
             <div><dt>Tax</dt><dd>{money(order.taxPaise / 100)}</dd></div>
             <div className="grand-total"><dt>Total</dt><dd>{money(order.totalPaise / 100)}</dd></div>
           </dl>
+          <button className="button primary" type="button" disabled={!!reordering}
+            onClick={() => void repeat(order)}>{reordering === order.orderNumber ? 'Checking menu…' : 'Reorder'}</button>
         </div>
       </details>
     </li>)}</ul>}

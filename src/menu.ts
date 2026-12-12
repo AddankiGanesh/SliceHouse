@@ -38,7 +38,7 @@ export const menuCategories = [
   ['burger', 'Burger pizzas', 'burger-veggie'], ['mini', 'Mini pizzas', 'mini-corn'], ['bread', 'Garlic breads', 'garlic-bread'],
   ['dips', 'Dips', 'garlic-dip'], ['tacos', 'Tacos', 'paneer-tacos'], ['parcels', 'Stuffed parcels', 'cheese-parcels'],
   ['fries', 'Fries & wedges', 'french-fries'], ['desserts', 'Desserts', 'lava-cake'], ['drinks', 'Beverages', 'lime-soda'],
-  ['combos', 'Combos & offers', 'mini-meal-cola'],
+  ['combos', 'Combos', 'mini-meal-cola'],
 ] as const
 export type MenuCategory = typeof menuCategories[number][0]
 
@@ -60,6 +60,8 @@ export const fullMenu: MenuItem[] = [
   })),
 ]
 export const productTiles = new Map(Object.entries(extras).map(([id, { tile, sheet = 'food' }]) => [id, { tile, sheet }]))
+for (const [id, tile] of Object.entries({ 'coca-cola': 0, sprite: 1, 'lime-soda': 2, 'lava-cake': 3,
+  'hazelnut-lava': 4, 'vanilla-lava': 5 })) productTiles.set(id, { tile, sheet: 'addons' })
 export const sizes = Object.entries(catalog.sizes).map(([inches, size]) => ({ inches: Number(inches), ...size }))
 export const crusts = Object.entries(catalog.crusts).map(([image, crust]) => ({ image, ...crust }))
 export const basePrice = catalog.crusts['crust-hand'].price
