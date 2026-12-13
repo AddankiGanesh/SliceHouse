@@ -17,6 +17,7 @@ import org.springframework.security.web.authentication.logout.HttpStatusReturnin
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 
@@ -54,11 +55,13 @@ class SecurityConfig {
     @Bean
     SecurityFilterChain security(HttpSecurity http, HttpSessionSecurityContextRepository sessions,
                                  HttpSessionCsrfTokenRepository csrfTokens, CustomerSessions customers) throws Exception {
+        var paymentWebhook = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, RazorpayWebhook.PATH);
         return http.securityContext(context -> context.securityContextRepository(sessions))
-                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens))
+                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens).ignoringRequestMatchers(paymentWebhook))
                 .requestCache(cache -> cache.disable())
                 .addFilterBefore(customers.revokeInvalidSessions(), CsrfFilter.class)
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(paymentWebhook).permitAll()
                         .requestMatchers(HttpMethod.GET, "/", "/index.html", "/health", "/assets/**", "/images/**",
                                 "/google-logo.svg").permitAll()
                         .requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/auth/register",

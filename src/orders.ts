@@ -1,6 +1,8 @@
 import { csrfHeaders } from './auth'
 import { checkoutProof } from './checkoutDevice'
 import { parseAddressErrors } from './checkoutAddress'
+import { payWithRazorpay } from './razorpayCheckout'
+import type { PaymentInstructions } from './razorpayCheckout'
 import type { Address, AddressErrors } from './checkoutAddress'
 
 type OrderItem = { productId: string | null; name: string; description: string; quantity: number; unitPaise: number }
@@ -17,12 +19,13 @@ export type Quote = Bill & {
   unavailable: Record<string, string>
   birthdayMissing: boolean
   couponError: string | null
+  razorpayTest: boolean
 }
 
 export type Order = Bill & {
   orderNumber: string
   placedAt: string
-  payment: 'DELIVERY' | 'AT_STORE' | 'DEMO'
+  payment: 'DELIVERY' | 'AT_STORE' | 'DEMO' | 'RAZORPAY'
   items: OrderItem[]
   destination?: { mode: 'DELIVERY' | 'DINE_IN'; storeId: string | null; name: string; street: string; city: string; pin: string }
 }
@@ -59,7 +62,8 @@ export async function orderResponse<T>(response: Response): Promise<T> {
 }
 
 export async function submitOrder(checkout: Checkout, attempt: { body: string; key: string } | undefined,
-  remember: (attempt: { body: string; key: string }) => void): Promise<Order> {
+  remember: (attempt: { body: string; key: string }) => void, popup: (opened: boolean) => void,
+  onPendingPayment: (number: string) => void): Promise<Order> {
   const body = JSON.stringify(checkout)
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body))
   const suffix = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -80,9 +84,28 @@ export async function submitOrder(checkout: Checkout, attempt: { body: string; k
     headers: { ...headers, ...proof },
     body,
   }).catch(() => { throw new Error('Could not confirm your order. Retry this checkout to check its status.') })
-  const order = await orderResponse<Order>(response)
+  const result = await orderResponse<Order | PaymentInstructions>(response)
+  let order: Order
+  if ('pendingOrder' in result) {
+    onPendingPayment(result.pendingOrder)
+    const confirmation = await payWithRazorpay(result, popup)
+    order = await orderResponse<Order>(await fetch('/api/orders/' + encodeURIComponent(result.pendingOrder) + '/confirm-payment', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
+      body: JSON.stringify(confirmation),
+    }).catch(() => { throw new Error('Payment confirmation was interrupted. Retry checkout to check its status.') }))
+  } else {
+    order = result
+  }
   try { sessionStorage.removeItem(storageKey) } catch { /* Storage is optional. */ }
   return order
+}
+
+export async function checkPayment(number: string) {
+  return orderResponse<Order>(await fetch('/api/orders/' + encodeURIComponent(number) + '/check-payment', {
+    method: 'POST', cache: 'no-store', headers: await csrfHeaders(),
+  }))
 }
 
 export async function orderHistory(before?: number, signal?: AbortSignal) {

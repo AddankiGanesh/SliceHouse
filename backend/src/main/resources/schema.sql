@@ -100,5 +100,14 @@ ALTER TABLE customer_account ADD COLUMN IF NOT EXISTS phone VARCHAR(20);
 ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS coupon VARCHAR(24);
 ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS discount_paise BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS delivery_paise BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS razorpay_order_id VARCHAR(64);
+ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS razorpay_payment_id VARCHAR(64);
+CREATE UNIQUE INDEX IF NOT EXISTS customer_order_razorpay_order ON customer_order(razorpay_order_id);
+CREATE UNIQUE INDEX IF NOT EXISTS customer_order_razorpay_payment ON customer_order(razorpay_payment_id);
+
+CREATE TABLE IF NOT EXISTS razorpay_webhook_event (
+    id VARCHAR(128) PRIMARY KEY,
+    processed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 
 ALTER TABLE order_line ADD COLUMN IF NOT EXISTS product_id VARCHAR(600);

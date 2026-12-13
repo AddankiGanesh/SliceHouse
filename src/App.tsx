@@ -6,7 +6,7 @@ import type { Dietary, MenuCategory, Topping } from './menu'
 import ToppingLayer from './ToppingLayer'
 import AccountForm from './AccountForm'
 import OrderHistory from './OrderHistory'
-import { OrderApiError, submitOrder, quoteOrder, reorder } from './orders'
+import { OrderApiError, submitOrder, quoteOrder, reorder, checkPayment } from './orders'
 import type { Bill, Quote, Order, OrderLocation } from './orders'
 import CheckoutAddressFields from './CheckoutAddressFields'
 import { addressError, addressFields, readCheckoutAddress, validateAddress } from './checkoutAddress'
@@ -307,6 +307,16 @@ function Builder({ add }: { add: (line: Line, delta: number) => void }) {
   </section>
 }
 
+const pendingPaymentKey = (accountId: string) => 'slice-house-pending-payment-' + accountId
+
+function readPendingPayment(accountId: string) {
+  const key = pendingPaymentKey(accountId)
+  try {
+    const number = sessionStorage.getItem(key)
+    if (number) return { key, number }
+  } catch { /* Storage is optional. */ }
+}
+
 function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onViewOrders, book, mode, reorderNote,
   storeId, onStore }: {
   items: Line[]; onClose: () => void; change: (line: Line, delta: number) => void; clear: () => void
@@ -324,6 +334,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
   const [storeAddress, setStoreAddress] = useState(false)
   const [paymentChoice, setPaymentChoice] = useState('offline')
   const [order, setOrder] = useState<Order>()
+  const [pendingPayment, setPendingPayment] = useState<{ key: string; number: string }>()
   const attempt = useRef<{ body: string; key: string } | undefined>(undefined)
   const submitting = useRef(false)
   const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0)
@@ -365,7 +376,8 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
 
   const choice = addressChoice ?? book.selected?.id ?? 'manual'
   const savedAddress = book.entries?.find(entry => entry.id === choice)
-  const payment = mode === 'DELIVERY' && paymentChoice !== 'offline' ? 'DEMO' : mode === 'DINE_IN' ? 'AT_STORE' : 'DELIVERY'
+  const payment = mode === 'DELIVERY' && paymentChoice === 'online' && quote?.razorpayTest
+    ? 'RAZORPAY' : mode === 'DINE_IN' ? 'AT_STORE' : 'DELIVERY'
   const loadAddresses = book.load
 
   useEffect(() => {
@@ -382,6 +394,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
       void currentAccount().then(account => {
         if (active) {
           void loadAddresses(account)
+          if (account) setPendingPayment(readPendingPayment(account.id))
           setStep(account ? 'checkout' : 'authenticate')
         }
       }).catch((failure: Error) => {
@@ -458,12 +471,21 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
           ...location,
           coupon: quote.coupon ?? undefined, expectedTotalPaise: quote.totalPaise,
           payment,
-        }, attempt.current, value => { attempt.current = value })
+        }, attempt.current, value => { attempt.current = value }, opened => {
+          if (opened) dialog.current?.close()
+          else dialog.current?.showModal()
+        }, number => {
+          const key = pendingPaymentKey(account.id)
+          setPendingPayment({ key, number })
+          try { sessionStorage.setItem(key, number) } catch { /* The current checkout can still retry. */ }
+        })
+        if (payment === 'RAZORPAY') forgetPendingPayment(pendingPaymentKey(account.id))
         setOrder(receipt)
         clear()
         setStep('success')
       } else {
         void book.load(account)
+        setPendingPayment(readPendingPayment(account.id))
         setStep('checkout')
       }
     } catch (failure) {
@@ -475,6 +497,29 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
         }
         setCheckoutError(failure.message)
       }
+    } finally {
+      submitting.current = false
+      setCheckoutBusy(false)
+    }
+  }
+
+  function forgetPendingPayment(key: string) {
+    setPendingPayment(undefined)
+    try { sessionStorage.removeItem(key) } catch { /* Storage is optional. */ }
+  }
+
+  async function recoverPayment() {
+    if (!pendingPayment || submitting.current) return
+    submitting.current = true
+    setCheckoutBusy(true)
+    setCheckoutError('')
+    try {
+      const receipt = await checkPayment(pendingPayment.number)
+      forgetPendingPayment(pendingPayment.key)
+      setOrder(receipt)
+      setStep('success')
+    } catch (error) {
+      setCheckoutError(error instanceof Error ? error.message : 'Could not check payment status.')
     } finally {
       submitting.current = false
       setCheckoutBusy(false)
@@ -497,11 +542,15 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
       {step === 'authenticate' && <>
         {googleNotice(googleResult) && <p className="account-notice account-error" role="alert">{googleNotice(googleResult)}</p>}
         <AccountForm googleEnabled={googleEnabled} destination="checkout" initialMfa={googleResult === 'mfa-required'}
-          onBack={() => setStep('cart')} onAccount={account => { void book.load(account); setStep('checkout') }}/>
+          onBack={() => setStep('cart')} onAccount={account => {
+            void book.load(account)
+            setPendingPayment(readPendingPayment(account.id))
+            setStep('checkout')
+          }}/>
       </>}
       {step === 'checkout' && <form className="checkout" noValidate onSubmit={submitCheckout}>
         <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => { apply(''); setQuote(undefined); setStep('cart') }}>Back to cart</button>
-        <p className="demo-note">Demo checkout. Orders are saved and online payments are simulated.</p>
+        {payment === 'RAZORPAY' && <p className="demo-note">Razorpay Test Mode. No real money is charged.</p>}
         <section className="checkout-addons" aria-label="Add something extra">
           <h3>Add something extra</h3>
           <p>Top up your order with a drink or dessert.</p>
@@ -547,15 +596,14 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
             </div>}
           </>}
         </>}
-        <label className="payment-label">Payment method<select value={mode === 'DINE_IN' ? 'offline' : paymentChoice} disabled={checkoutBusy}
+        <label className="payment-label">Payment method<select value={payment === 'RAZORPAY' ? 'online' : 'offline'} disabled={checkoutBusy}
           onChange={event => setPaymentChoice(event.target.value)}>
           <option value="offline">{mode === 'DINE_IN' ? 'Pay at the restaurant' : 'Pay on delivery'}</option>
-          {mode === 'DELIVERY' && <>
-            <option value="upi">UPI (demo)</option>
-            <option value="netbanking">Net banking (demo)</option>
-            <option value="card">Card (demo)</option>
-          </>}
+          {mode === 'DELIVERY' && quote?.razorpayTest && <option value="online">Pay online with Razorpay (test)</option>}
         </select></label>
+        {pendingPayment && <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => void recoverPayment()}>
+          Check last online payment
+        </button>}
         <div className="coupon-panel">
           <label htmlFor="coupon">Coupon code</label>
           <div><input id="coupon" maxLength={24} autoComplete="off" placeholder="Enter code" value={draft} disabled={checkoutBusy}
@@ -585,7 +633,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
         {quote ? <ReceiptTotals bill={quote} delivery={mode === 'DELIVERY'}/> :
           <Totals subtotal={subtotal} tax={tax} total={total} delivery={mode === 'DELIVERY' ? delivery : undefined}/>}
         {checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}
-        <button className="button primary wide" type="submit" disabled={checkoutBusy || !quote || checking || !!pricingError}>{checkoutBusy ? 'Please wait…' : payment === 'DEMO' ? 'Simulate payment & place order' : 'Place order'}</button>
+        <button className="button primary wide" type="submit" disabled={checkoutBusy || !quote || checking || !!pricingError}>{checkoutBusy ? 'Please wait…' : payment === 'RAZORPAY' ? 'Pay online' : 'Place order'}</button>
       </form>}
       {step === 'success' && order && <div className="empty-cart order-success">
         <div className="success-icon"><Icon name="check" size={36}/></div><p role="status">Thanks for ordering!</p>

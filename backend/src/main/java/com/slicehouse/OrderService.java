@@ -66,7 +66,7 @@ class OrderService {
         var address = destination.address();
         var items = lines(checkout.items());
         var created = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
-        var bill = price(customer, items, destination.mode(), checkout.coupon(), created.atZoneSameInstant(INDIA).toLocalDate());
+        var bill = price(customer, items, destination.mode(), checkout.coupon(), created.atZoneSameInstant(INDIA).toLocalDate(), true);
         if (bill.couponError() != null) throw rejected(bill.couponError());
         if (checkout.expectedTotalPaise() != null && checkout.expectedTotalPaise() != bill.totalPaise()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Prices changed. Review your cart and try again.");
@@ -91,7 +91,7 @@ class OrderService {
                 INSERT INTO order_line (order_id, line_number, pizza_name, description, quantity, unit_paise, product_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, rows);
-        database.update("INSERT INTO order_confirmation (order_id, next_attempt_at) VALUES (?, ?)", id, created);
+        if (checkout.payment() != OrderController.Payment.RAZORPAY) queueConfirmation(id);
 
         return new Placement(new Receipt(orderNumber, created, checkout.payment().name(), bill.subtotalPaise(),
                 bill.taxPaise(), bill.totalPaise(), bill.coupon(), bill.discountPaise(), bill.deliveryPaise(), items, new FulfillmentDetails(destination.mode().name(), destination.storeId(),
@@ -113,7 +113,7 @@ class OrderService {
 
     Pricing quote(String email, OrderController.Quote request) {
         return price(customer(email, false), lines(request.items()), request.fulfillment(),
-                request.coupon(), LocalDate.now(INDIA));
+                request.coupon(), LocalDate.now(INDIA), false);
     }
 
     void saveBirthday(String email, OrderController.Birthday birthday) {
@@ -141,19 +141,26 @@ class OrderService {
         }
     }
 
-    private Pricing price(long customer, List<Line> items, OrderController.Fulfillment mode, String input, LocalDate today) {
+    private Pricing price(long customer, List<Line> items, OrderController.Fulfillment mode, String input, LocalDate today,
+                          boolean reserveCoupons) {
         long subtotal = items.stream().mapToLong(line -> line.unitPaise * line.quantity).sum();
         String code = input == null ? "" : input.strip().toUpperCase(Locale.ROOT);
         var status = database.queryForObject("""
-                SELECT a.birthday_md, COUNT(o.id) AS orders_count,
-                    COUNT(CASE WHEN o.coupon = 'BIRTHDAY' AND o.placed_at >= ? THEN 1 END) AS redeemed
+                SELECT a.birthday_md,
+                    COUNT(CASE WHEN o.payment <> 'RAZORPAY' OR o.razorpay_payment_id IS NOT NULL THEN 1 END) AS orders_count,
+                    COUNT(CASE WHEN o.payment = 'RAZORPAY' AND o.razorpay_payment_id IS NULL AND o.coupon = 'FIRST3'
+                        THEN 1 END) AS reserved_first,
+                    COUNT(CASE WHEN o.coupon = 'BIRTHDAY' AND o.placed_at >= ?
+                        AND (o.payment <> 'RAZORPAY' OR o.razorpay_payment_id IS NOT NULL OR ?) THEN 1 END) AS redeemed
                 FROM customer_account a LEFT JOIN customer_order o ON a.id = o.customer_id
                 WHERE a.id = ? GROUP BY a.id, a.birthday_md
                 """, (row, index) -> new Eligibility(row.getObject("birthday_md", Integer.class),
-                        row.getLong("orders_count"), row.getLong("redeemed") > 0),
-                today.withDayOfYear(1).atStartOfDay(INDIA).toOffsetDateTime(), customer);
+                        row.getLong("orders_count"), row.getLong("reserved_first"), row.getLong("redeemed") > 0),
+                today.withDayOfYear(1).atStartOfDay(INDIA).toOffsetDateTime(), reserveCoupons, customer);
         var unavailable = new HashMap<String, String>();
         if (status.count() >= 3) unavailable.put("FIRST3", "You’ve already placed three orders.");
+        else if (reserveCoupons && status.count() + status.reservedFirst() >= 3)
+            unavailable.put("FIRST3", "This offer is reserved by a pending online checkout.");
         if (status.count() < 3) {
             unavailable.put("SAVE5", "Available after three orders.");
             unavailable.put("BIG10", "Available after three orders.");
@@ -192,7 +199,7 @@ class OrderService {
         return subtotal > 109900 ? 40 : 30;
     }
 
-    private record Eligibility(Integer birthDate, long count, boolean redeemed) {}
+    private record Eligibility(Integer birthDate, long count, long reservedFirst, boolean redeemed) {}
 
     private static ResponseStatusException rejected(String reason) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
@@ -204,6 +211,7 @@ class OrderService {
                 SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise,
                        coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin
                 FROM customer_order WHERE customer_id = ? AND id < ?
+                  AND (payment <> 'RAZORPAY' OR razorpay_payment_id IS NOT NULL)
                 ORDER BY id DESC LIMIT ?
                 """, OrderService::summary, customer, before == null ? Long.MAX_VALUE : before, PAGE_SIZE + 1);
         var results = page.stream().limit(PAGE_SIZE).map(this::receipt).toList();
@@ -218,7 +226,10 @@ class OrderService {
     }
 
     Reorder reorder(String email, String number) {
-        var ids = database.query("SELECT id FROM customer_order WHERE customer_id = ? AND order_number = ?",
+        var ids = database.query("""
+                SELECT id FROM customer_order WHERE customer_id = ? AND order_number = ?
+                AND (payment <> 'RAZORPAY' OR razorpay_payment_id IS NOT NULL)
+                """,
                 (row, index) -> row.getLong(1), customer(email, false), number);
         if (ids.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found.");
         var available = new java.util.ArrayList<Line>();
@@ -251,6 +262,20 @@ class OrderService {
                 WHERE order_id = ? ORDER BY line_number
                 """, (row, index) -> new Line(row.getString(1), row.getString(2), row.getInt(3), row.getLong(4), row.getString(5)), order.id);
         return new Receipt(order.number, order.placedAt, order.payment, order.subtotal, order.tax, order.total, order.coupon, order.discount, order.delivery, lines, order.destination);
+    }
+
+    Receipt receipt(long id) {
+        var order = database.queryForObject("""
+                SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise,
+                       coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin
+                FROM customer_order WHERE id = ?
+                """, OrderService::summary, id);
+        return receipt(order);
+    }
+
+    void queueConfirmation(long id) {
+        database.update("INSERT INTO order_confirmation (order_id, next_attempt_at) VALUES (?, ?)",
+                id, OffsetDateTime.now(ZoneOffset.UTC));
     }
 
     private static Summary summary(ResultSet row, int index) throws SQLException {

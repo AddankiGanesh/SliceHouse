@@ -1,6 +1,7 @@
 package com.slicehouse;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,10 +32,12 @@ import org.springframework.web.server.ResponseStatusException;
 class OrderController {
     private final OrderService orders;
     private final CheckoutDevice devices;
+    private final RazorpayPayments payments;
 
-    OrderController(OrderService orders, CheckoutDevice devices) {
+    OrderController(OrderService orders, CheckoutDevice devices, RazorpayPayments payments) {
         this.orders = orders;
         this.devices = devices;
+        this.payments = payments;
     }
 
     @PostMapping("/challenge")
@@ -48,11 +52,28 @@ class OrderController {
                             @RequestHeader(value = "X-Checkout-Proof", required = false) String proof,
                             @Valid @RequestBody Checkout checkout, HttpServletRequest request) {
         devices.verify(request, key, orders.fingerprint(checkout), challenge, proof);
+        if (checkout.payment() == Payment.RAZORPAY) {
+            return ResponseEntity.ok(payments.start(user.getName(), key, checkout));
+        }
+        if (checkout.payment() == Payment.DEMO) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a supported payment method.");
+        }
         var order = orders.place(user.getName(), key, checkout);
         return ResponseEntity.status(order.replayed() ? HttpStatus.OK : HttpStatus.CREATED).body(order.receipt());
     }
 
     record DeviceChallenge(UUID challenge) {}
+
+    @PostMapping("/{number}/confirm-payment")
+    OrderService.Receipt confirmPayment(Authentication user, @PathVariable UUID number,
+                                        @RequestBody RazorpayPayments.Confirmation confirmation) {
+        return payments.confirm(user.getName(), number.toString(), confirmation);
+    }
+
+    @PostMapping("/{number}/check-payment")
+    OrderService.Receipt checkPayment(Authentication user, @PathVariable UUID number) {
+        return payments.check(user.getName(), number.toString());
+    }
 
     @GetMapping("/{number}/reorder")
     OrderService.Reorder reorder(Authentication user, @org.springframework.web.bind.annotation.PathVariable("number") UUID number) {
@@ -92,9 +113,11 @@ class OrderController {
                  @NotNull Fulfillment fulfillment, @Size(max = 24) String coupon) {}
 
     @PostMapping("/quote")
-    OrderService.Pricing quote(Authentication user, @Valid @RequestBody Quote request) {
-        return orders.quote(user.getName(), request);
+    CheckoutQuote quote(Authentication user, @Valid @RequestBody Quote request) {
+        return new CheckoutQuote(orders.quote(user.getName(), request), payments.enabled());
     }
+
+    record CheckoutQuote(@JsonUnwrapped OrderService.Pricing pricing, boolean razorpayTest) {}
 
     record Birthday(@Min(1) @Max(12) int month, @Min(1) @Max(31) int day) {}
 
@@ -108,6 +131,6 @@ class OrderController {
 
     record Address(String name, String phone, String street, String city, String pin) {}
 
-    enum Payment { DELIVERY, AT_STORE, DEMO }
+    enum Payment { DELIVERY, AT_STORE, DEMO, RAZORPAY }
     enum Fulfillment { DELIVERY, DINE_IN }
 }

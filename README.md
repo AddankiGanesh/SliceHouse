@@ -19,7 +19,7 @@ npm run dev
 
 Use the local URL printed by Vite. Run `npm run build` to generate the static output in `dist/`.
 
-The cart persists locally. The checkout demo uses sample rupee prices and a 5% demo tax, with a sample or manually entered delivery address and a simulated payment option.
+The cart persists locally. Checkout uses sample rupee prices and a 5% demo tax, with a sample or manually entered delivery address. Delivery supports offline payment and optional Razorpay Test Mode.
 ## Run the Spring Boot account service
 
 Use Java 17 and Maven. In one terminal, run the API from the repository root.
@@ -68,7 +68,22 @@ Spring Boot creates `customer_account` on startup. The `postgres` profile defaul
 
 ## Orders and confirmation email
 
-With the account service running, sign in, add pizzas, and place an order. Checkout shows the saved order number and the backend’s totals. Open your profile and select **Order history** to view receipts. Online payment remains simulated.
+With the account service running, sign in, add pizzas, and place an order. Checkout shows the saved order number and the backend’s totals. Open your profile and select **Order history** to view receipts.
+
+## Razorpay Test Mode
+
+Set `SLICEHOUSE_RAZORPAY_KEY_ID` to the Razorpay Test Mode Key ID that starts with `rzp_test_` and `SLICEHOUSE_RAZORPAY_KEY_SECRET` to the matching Key Secret. On Render, use the backend service's **Environment** page. For local PowerShell testing, set them in the backend terminal before starting Spring Boot.
+
+```powershell
+$env:SLICEHOUSE_RAZORPAY_KEY_ID = Read-Host 'Razorpay Test Mode Key ID'
+$env:SLICEHOUSE_RAZORPAY_KEY_SECRET = [Net.NetworkCredential]::new('', (Read-Host 'Razorpay Key Secret' -AsSecureString)).Password
+```
+
+In delivery checkout, select **Pay online with Razorpay (test)**. For a simulated UPI payment, use `success@razorpay` or `failure@razorpay` when the test checkout offers UPI ID entry. The gateway is enabled only for test keys. [Razorpay test instructions](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps#2-test-integration)
+
+For webhook delivery, open **Account & Settings → Webhooks** in Razorpay Test Mode. Add the backend's public HTTPS URL ending in `/api/payments/razorpay/webhook` and select `payment.captured`. Configure the same separate webhook secret in Razorpay and the backend's `SLICEHOUSE_RAZORPAY_WEBHOOK_SECRET` environment variable. Local checkout can verify a payment through the browser callback without a public webhook. Use a deployed HTTPS endpoint to test webhook delivery. [Razorpay webhook configuration](https://razorpay.com/docs/webhooks/setup-edit-payments)
+
+Spring Boot saves the priced order before opening Razorpay. A pending online order stays out of confirmed history and the receipt queue. The backend checks the checkout or webhook signature and queries Razorpay for the payment. Capture must match the stored order ID, amount and INR currency. Payment IDs are unique and concurrent confirmations finalize the order once. **Check last online payment** in the same browser tab can recover an interrupted confirmation.
 
 Spring Boot prices orders from `shared/order-catalog.json`, which also supplies the storefront prices. Creating orders uses the existing session cookie and CSRF header. The backend associates orders with the signed-in account and uses an idempotency key to handle retries. The delivery address stays in the order record.
 
