@@ -19,6 +19,7 @@ type CheckoutOptions = {
   currency: string
   name: string
   description: string
+  prefill: { email: string }
   handler: (result: PaymentResult) => void
   modal: { ondismiss: () => void }
 }
@@ -53,7 +54,8 @@ function loadCheckout() {
   return scriptLoad
 }
 
-export async function payWithRazorpay(order: PaymentInstructions, popup: (opened: boolean) => void): Promise<PaymentResult> {
+export async function payWithRazorpay(order: PaymentInstructions, email: string,
+  popup: (opened: boolean) => void): Promise<PaymentResult> {
   const Checkout = await loadCheckout()
   popup(true)
   try {
@@ -65,6 +67,7 @@ export async function payWithRazorpay(order: PaymentInstructions, popup: (opened
         currency: order.currency,
         name: 'Slice House',
         description: 'Test order',
+        prefill: { email },
         handler: resolve,
         modal: { ondismiss: () => reject(new Error('Checkout closed. Select Pay online again to check or resume this payment.')) },
       }).open()

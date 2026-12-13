@@ -13,11 +13,11 @@ export const demoAddress: Address = { name: 'Demo Customer', phone: '9000000000'
 export const addressLine = ({ street, city, pin }: Pick<Address, 'street' | 'city' | 'pin'>) =>
   [street, city, pin].filter(Boolean).join(', ')
 
-export async function saveAddress(label: string, address: Address) {
+export async function saveAddress(label: string, address: Address, birthDate?: string) {
   return orderResponse<SavedAddress>(await fetch('/api/addresses', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
-    body: JSON.stringify({ label, address }),
+    body: JSON.stringify({ label, address, birthDate }),
   }))
 }
 

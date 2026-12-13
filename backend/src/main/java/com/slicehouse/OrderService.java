@@ -127,20 +127,6 @@ class OrderService {
                 md, email, md) != 1) throw rejected("Your birthday is already set.");
     }
 
-    void saveProfileBirthday(String email, LocalDate date) {
-        if (date == null) return;
-        if (date.getYear() < 1 || date.isAfter(LocalDate.now(INDIA))) {
-            throw rejected("Choose a valid date of birth.");
-        }
-        int monthDay = date.getMonthValue() * 100 + date.getDayOfMonth();
-        if (database.update("""
-                UPDATE customer_account SET birthday_md = ?, birth_date = ?
-                WHERE email = ? AND (birthday_md IS NULL OR birth_date = ?)
-                """, monthDay, date, email, date) != 1) {
-            throw rejected("Your birthday is already set.");
-        }
-    }
-
     private Pricing price(long customer, List<Line> items, OrderController.Fulfillment mode, String input, LocalDate today,
                           boolean reserveCoupons) {
         long subtotal = items.stream().mapToLong(line -> line.unitPaise * line.quantity).sum();

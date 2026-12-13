@@ -61,7 +61,7 @@ export async function orderResponse<T>(response: Response): Promise<T> {
   throw new OrderApiError(body?.message ?? hint, response.status, parseAddressErrors(body?.fields))
 }
 
-export async function submitOrder(checkout: Checkout, attempt: { body: string; key: string } | undefined,
+export async function submitOrder(checkout: Checkout, accountEmail: string, attempt: { body: string; key: string } | undefined,
   remember: (attempt: { body: string; key: string }) => void, popup: (opened: boolean) => void,
   onPendingPayment: (number: string) => void): Promise<Order> {
   const body = JSON.stringify(checkout)
@@ -88,7 +88,7 @@ export async function submitOrder(checkout: Checkout, attempt: { body: string; k
   let order: Order
   if ('pendingOrder' in result) {
     onPendingPayment(result.pendingOrder)
-    const confirmation = await payWithRazorpay(result, popup)
+    const confirmation = await payWithRazorpay(result, accountEmail, popup)
     order = await orderResponse<Order>(await fetch('/api/orders/' + encodeURIComponent(result.pendingOrder) + '/confirm-payment', {
       method: 'POST',
       cache: 'no-store',

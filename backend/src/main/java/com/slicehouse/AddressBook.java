@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -27,10 +28,12 @@ import org.springframework.web.server.ResponseStatusException;
 class AddressBook {
     private final JdbcTemplate database;
     private final CheckoutAddress validator;
+    private final CustomerBirthdays birthdays;
 
-    AddressBook(JdbcTemplate database, CheckoutAddress validator) {
+    AddressBook(JdbcTemplate database, CheckoutAddress validator, CustomerBirthdays birthdays) {
         this.database = database;
         this.validator = validator;
+        this.birthdays = birthdays;
     }
 
     @GetMapping
@@ -51,6 +54,7 @@ class AddressBook {
                 (row, index) -> row.getLong(1), user.getName()).stream().findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         List<SavedAddress> existing = list(user);
+        birthdays.save(user.getName(), request.birthDate());
         var duplicate = existing.stream().filter(saved -> saved.label().equalsIgnoreCase(label) && saved.address().equals(address))
                 .findFirst();
         if (duplicate.isPresent()) return ResponseEntity.ok(duplicate.get());
@@ -76,6 +80,12 @@ class AddressBook {
         return ResponseEntity.badRequest().body(Map.of("message", error.getMessage(), "fields", error.fields));
     }
 
+    @ExceptionHandler(ResponseStatusException.class)
+    ResponseEntity<Map<String, String>> invalidRequest(ResponseStatusException error) {
+        return ResponseEntity.status(error.getStatusCode()).body(Map.of("message",
+                error.getReason() == null ? "Could not save this address." : error.getReason()));
+    }
+
     private static SavedAddress read(ResultSet row, int index) throws SQLException {
         return new SavedAddress(UUID.fromString(row.getString("id")), row.getString("label"),
                 new OrderController.Address(row.getString("recipient_name"), row.getString("phone"),
@@ -83,5 +93,5 @@ class AddressBook {
     }
 
     record SavedAddress(UUID id, String label, OrderController.Address address) {}
-    record NewAddress(@NotBlank @Size(max = 40) String label, @NotNull OrderController.Address address) {}
+    record NewAddress(@NotBlank @Size(max = 40) String label, @NotNull OrderController.Address address, LocalDate birthDate) {}
 }

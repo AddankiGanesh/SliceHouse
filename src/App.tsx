@@ -11,7 +11,7 @@ import type { Bill, Quote, Order, OrderLocation } from './orders'
 import CheckoutAddressFields from './CheckoutAddressFields'
 import { addressError, addressFields, readCheckoutAddress, validateAddress } from './checkoutAddress'
 import type { Address, AddressErrors, AddressField } from './checkoutAddress'
-import { authAction, authProviders, currentAccount, googleNotice, googleReturn, updateProfile, verifyProfileEmail } from './auth'
+import { authAction, authProviders, currentAccount, googleNotice, googleReturn, normalizeAccountPhone, updateProfile, verifyProfileEmail } from './auth'
 import { ForgotPassword } from './PasswordRecovery'
 import GoogleSignIn from './GoogleSignIn'
 import { AuthenticatorSettings } from './TwoFactor'
@@ -317,6 +317,16 @@ function readPendingPayment(accountId: string) {
   } catch { /* Storage is optional. */ }
 }
 
+function latestBirthdayDate() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date())
+}
+
+function dismissFirstAddress(accountId: string) {
+  try { localStorage.setItem('slice-house-address-intro-' + accountId, 'shown') } catch { /* Storage is optional. */ }
+}
+
 function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onViewOrders, book, mode, reorderNote,
   storeId, onStore }: {
   items: Line[]; onClose: () => void; change: (line: Line, delta: number) => void; clear: () => void
@@ -324,7 +334,8 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
   book: AddressBook; mode: Fulfillment; reorderNote: string | null; storeId: string; onStore: (id: string) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [step, setStep] = useState<'cart' | 'authenticate' | 'checkout' | 'success'>(googleResult && googleResult !== 'success' && items.length ? 'authenticate' : 'cart')
+  const [step, setStep] = useState<'cart' | 'authenticate' | 'onboarding' | 'checkout' | 'success'>(googleResult && googleResult !== 'success' && items.length ? 'authenticate' : 'cart')
+  const [newAccount, setNewAccount] = useState<Account>()
   const [resumeGoogleCheckout] = useState((googleResult === 'success' || reorderNote !== null) && items.length > 0)
   const [checkoutBusy, setCheckoutBusy] = useState(resumeGoogleCheckout)
   const [checkoutError, setCheckoutError] = useState('')
@@ -471,7 +482,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
           ...location,
           coupon: quote.coupon ?? undefined, expectedTotalPaise: quote.totalPaise,
           payment,
-        }, attempt.current, value => { attempt.current = value }, opened => {
+        }, account.email, attempt.current, value => { attempt.current = value }, opened => {
           if (opened) dialog.current?.close()
           else dialog.current?.showModal()
         }, number => {
@@ -528,7 +539,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
 
   return <dialog className="cart-dialog" ref={dialog} aria-labelledby="cart-title" onCancel={(event) => { event.preventDefault(); if (!submitting.current) onClose() }} onClick={(event) => { if (event.target === event.currentTarget && !submitting.current) onClose() }}>
     <div className="drawer">
-      <div className="drawer-head"><h2 id="cart-title">{step === 'cart' ? 'Your cart' : step === 'checkout' ? 'Checkout' : step === 'authenticate' ? 'Account' : 'Order confirmed'}</h2><button className="icon-button" onClick={onClose} disabled={checkoutBusy} aria-label="Close cart"><Icon name="close"/></button></div>
+      <div className="drawer-head"><h2 id="cart-title">{step === 'cart' ? 'Your cart' : step === 'checkout' ? 'Checkout' : step === 'success' ? 'Order confirmed' : 'Account'}</h2><button className="icon-button" onClick={onClose} disabled={checkoutBusy} aria-label="Close cart"><Icon name="close"/></button></div>
       {step === 'cart' && (items.length ? <>
         <ul className="cart-list">{items.map((item) => <li key={item.id} className="cart-line">
           <ProductPhoto image={item.image === 'dough' ? 'sauced-pizza' : item.image}/>
@@ -542,11 +553,18 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
       {step === 'authenticate' && <>
         {googleNotice(googleResult) && <p className="account-notice account-error" role="alert">{googleNotice(googleResult)}</p>}
         <AccountForm googleEnabled={googleEnabled} destination="checkout" initialMfa={googleResult === 'mfa-required'}
-          onBack={() => setStep('cart')} onAccount={account => {
+          onBack={() => setStep('cart')} onAccount={(account, registered) => {
             void book.load(account)
             setPendingPayment(readPendingPayment(account.id))
-            setStep('checkout')
+            if (registered) setNewAccount(account)
+            setStep(registered ? 'onboarding' : 'checkout')
           }}/>
+      </>}
+      {step === 'onboarding' && newAccount && <>
+        <h3 className="profile-sign-in-intro">Save your first delivery address</h3>
+        <SavedAddressForm name={newAccount.name} phone={newAccount.phone ?? ''} birthdayMax={latestBirthdayDate()}
+          cancelLabel="Skip for now" onCancel={() => { dismissFirstAddress(newAccount.id); setStep('checkout') }}
+          onSave={entry => { book.add(entry); dismissFirstAddress(newAccount.id); setStep('checkout') }}/>
       </>}
       {step === 'checkout' && <form className="checkout" noValidate onSubmit={submitCheckout}>
         <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => { apply(''); setQuote(undefined); setStep('cart') }}>Back to cart</button>
@@ -685,9 +703,7 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
   const [signingOut, setSigningOut] = useState(false)
   const [section, setSection] = useState<'overview' | 'orders' | 'settings' | 'addresses'>(googleResult === 'linked'
     ? 'settings' : startOnAddresses ? 'addresses' : startOnOrders ? 'orders' : 'overview')
-  const [latestBirthDate] = useState(() => new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date()))
+  const [latestBirthDate] = useState(latestBirthdayDate)
   const [profilePhoneError, setProfilePhoneError] = useState('')
   const [editingProfile, setEditingProfile] = useState(false)
   const [pendingEmail, setPendingEmail] = useState('')
@@ -703,7 +719,7 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
 
   function dismissAddressPrompt() {
     if (!account || !addressPrompt) return
-    try { localStorage.setItem('slice-house-address-intro-' + account.id, 'shown') } catch { /* Storage is optional. */ }
+    dismissFirstAddress(account.id)
     setJustSignedIn(false)
   }
 
@@ -836,8 +852,8 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
                 const values = new FormData(event.currentTarget)
                 const email = String(values.get('email')).trim()
                 const rawPhone = String(values.get('phone')).trim()
-                const phone = rawPhone.replace(/[ ().-]/g, '')
-                if (rawPhone && !/^\+?[0-9]{10,15}$/.test(phone)) {
+                const phone = rawPhone ? normalizeAccountPhone(rawPhone) : ''
+                if (phone === null) {
                   setProfilePhoneError('Enter a mobile number with 10 to 15 digits, or leave it blank.')
                   event.currentTarget.querySelector<HTMLInputElement>('[name="phone"]')?.focus()
                   return
@@ -883,9 +899,16 @@ function Profile({ onClose, googleEnabled, mfaAvailable, googleResult, resetToke
           <div hidden={visibleSection !== 'orders'}><OrderHistory onBrowse={onClose} onReorder={onReorder}/></div>
           <section hidden={visibleSection !== 'addresses'} className="customer-addresses" aria-labelledby="saved-address-title">
             <h3 id="saved-address-title">{addressPrompt ? 'Save your first delivery address' : 'Delivery addresses'}</h3>
-            {addingAddress || addressPrompt ? <SavedAddressForm name={account.name}
+            {addingAddress || addressPrompt ? <SavedAddressForm name={account.name} phone={addressPrompt ? account.phone ?? '' : ''}
+              birthdayMax={addressPrompt && !account.birthdayMd && !account.birthDate ? latestBirthDate : undefined}
               cancelLabel={addressPrompt ? 'Skip for now' : 'Cancel'}
-              onSave={entry => { dismissAddressPrompt(); book.add(entry); setSection('addresses'); setAddingAddress(false) }}
+              onSave={(entry, birthDate) => {
+                if (birthDate) setAccount({ ...account, birthDate })
+                dismissAddressPrompt()
+                book.add(entry)
+                setSection('addresses')
+                setAddingAddress(false)
+              }}
               onCancel={() => { dismissAddressPrompt(); setAddingAddress(false) }}/> : <>
               <AddressChoices book={book} onPick={book.select}/>
               <button type="button" className="button primary" onClick={() => setAddingAddress(true)}>Add a new address</button>

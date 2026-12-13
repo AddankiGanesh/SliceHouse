@@ -31,10 +31,11 @@ export function StorePicker({ selected, onChange, disabled = false }: {
   </div>
 }
 
-export function SavedAddressForm({ onSave, onCancel, name = '', cancelLabel = 'Cancel' }: {
-  onSave: (entry: SavedAddress) => void; onCancel: () => void; name?: string; cancelLabel?: string
+export function SavedAddressForm({ onSave, onCancel, name = '', phone = '', cancelLabel = 'Cancel', birthdayMax }: {
+  onSave: (entry: SavedAddress, birthDate?: string) => void; onCancel: () => void
+  name?: string; phone?: string; cancelLabel?: string; birthdayMax?: string
 }) {
-  const [form, setForm] = useState({ ...emptyAddress, name })
+  const [form, setForm] = useState({ ...emptyAddress, name, phone })
   const [fields, setFields] = useState<AddressErrors>({})
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -44,6 +45,9 @@ export function SavedAddressForm({ onSave, onCancel, name = '', cancelLabel = 'C
     if (busy) return
     const input = readCheckoutAddress(event.currentTarget)
     const label = String(new FormData(event.currentTarget).get('label') ?? '').trim()
+    const birthday = event.currentTarget.querySelector<HTMLInputElement>('[name="birthDate"]')
+    if (birthday && !birthday.reportValidity()) return
+    const birthDate = birthday?.value || undefined
     const next = validateAddress(input)
     setFields(next)
     setError('')
@@ -53,7 +57,7 @@ export function SavedAddressForm({ onSave, onCancel, name = '', cancelLabel = 'C
     }
     setBusy(true)
     try {
-      onSave(await saveAddress(label, input))
+      onSave(await saveAddress(label, input, birthDate), birthDate)
     } catch (failure) {
       if (failure instanceof OrderApiError) setFields(failure.fields)
       setError(failure instanceof Error ? failure.message : 'Could not save this address.')
@@ -70,6 +74,10 @@ export function SavedAddressForm({ onSave, onCancel, name = '', cancelLabel = 'C
         setFields(current => current[field] ? { ...current, [field]: addressError(field, value) } : current)
       }}
       onBlur={(field, value) => setFields(current => ({ ...current, [field]: addressError(field, value) }))}/>
+    {birthdayMax && <label>Date of birth (optional)
+      <input name="birthDate" type="date" autoComplete="bday" min="0001-01-01" max={birthdayMax} disabled={busy}/>
+      <small>Check your date before saving. Your birthday can be set once.</small>
+    </label>}
     {error && <p className="account-error" role="alert">{error}</p>}
     <div className="location-actions">
       <button type="submit" className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save address'}</button>

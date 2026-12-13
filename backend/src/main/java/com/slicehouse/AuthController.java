@@ -45,12 +45,13 @@ class AuthController {
     private final AuthenticationManager authentication;
     private final CustomerSessions sessions;
     private final TwoFactorFlow twoFactor;
-    private final OrderService orders;
+    private final CustomerBirthdays birthdays;
     private final ObjectProvider<JavaMailSender> mail;
     private final String sender;
 
     AuthController(JdbcTemplate database, PasswordEncoder passwords, AuthRateLimits limits,
-                   AuthenticationManager authentication, CustomerSessions sessions, TwoFactorFlow twoFactor, OrderService orders, ObjectProvider<JavaMailSender> mail,
+                   AuthenticationManager authentication, CustomerSessions sessions, TwoFactorFlow twoFactor,
+                   CustomerBirthdays birthdays, ObjectProvider<JavaMailSender> mail,
                    @Value("${slicehouse.mail.from:}") String sender) {
         this.database = database;
         this.passwords = passwords;
@@ -58,7 +59,7 @@ class AuthController {
         this.authentication = authentication;
         this.sessions = sessions;
         this.twoFactor = twoFactor;
-        this.orders = orders;
+        this.birthdays = birthdays;
         this.mail = mail;
         this.sender = sender;
     }
@@ -77,11 +78,7 @@ class AuthController {
     @Transactional
     Object updateProfile(Authentication user, @Valid @RequestBody ProfileUpdate update, HttpServletRequest request) {
         String email = normalize(update.email());
-        String phone = update.phone().replaceAll("[ ().-]", "");
-        if (!update.phone().isBlank() && !phone.matches("[+]?[0-9]{10,15}")) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Enter a mobile number with 10 to 15 digits, or leave it blank.");
-        }
+        String phone = normalizePhone(update.phone(), false);
         if (!email.equals(user.getName())) {
             if (!sessions.isRecentlyAuthenticated(user, request)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Sign out and sign back in before changing your email.");
@@ -115,7 +112,7 @@ class AuthController {
         request.getSession().removeAttribute("profileEmailChange");
         database.update("UPDATE customer_account SET display_name = ?, phone = ? WHERE email = ?",
                 update.name().strip(), phone, user.getName());
-        orders.saveProfileBirthday(user.getName(), update.birthDate());
+        birthdays.save(user.getName(), update.birthDate());
         return me(user);
     }
 
@@ -140,7 +137,7 @@ class AuthController {
             } catch (DuplicateKeyException exception) {
                 throw emailUnavailable();
             }
-            orders.saveProfileBirthday(change.email, change.birthDate);
+            birthdays.save(change.email, change.birthDate);
             var account = findAccount(change.email).orElseThrow();
             database.update("DELETE FROM password_reset WHERE customer_id = ?", Long.parseLong(account.id()));
             sessions.start(sessions.identity(change.email, version + 1), request, response);
@@ -188,6 +185,7 @@ class AuthController {
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.ACCEPTED)
     void register(@Valid @RequestBody Registration body, HttpServletRequest request) {
+        String phone = normalizePhone(body.phone(), true);
         String email = normalize(body.email());
         limits.check("register-ip", request.getRemoteAddr(), 15);
         limits.check("register-email", email, 3);
@@ -202,7 +200,7 @@ class AuthController {
             if (findAccount(email).isPresent()) return;
 
             String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
-            var pending = new PendingRegistration(email, body.name().strip(), passwords.encode(body.password()),
+            var pending = new PendingRegistration(email, body.name().strip(), phone, passwords.encode(body.password()),
                     passwords.encode(code), Instant.now().plusSeconds(600));
             var message = new SimpleMailMessage();
             message.setFrom(sender);
@@ -236,8 +234,8 @@ class AuthController {
             }
             session.removeAttribute(REGISTRATION);
             try {
-                database.update("INSERT INTO customer_account (email, display_name, password_hash) VALUES (?, ?, ?)",
-                        pending.email, pending.name, pending.passwordHash);
+                database.update("INSERT INTO customer_account (email, display_name, phone, password_hash) VALUES (?, ?, ?, ?)",
+                        pending.email, pending.name, pending.phone, pending.passwordHash);
             } catch (DuplicateKeyException exception) {
                 throw invalidCode();
             }
@@ -271,6 +269,17 @@ class AuthController {
         return email.strip().toLowerCase(Locale.ROOT);
     }
 
+    private static String normalizePhone(String input, boolean required) {
+        if (!required && input.isBlank()) return "";
+        String phone = input.replaceAll("[ ().-]", "");
+        if (!phone.matches("[+]?[0-9]{10,15}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, required
+                    ? "Enter a mobile number with 10 to 15 digits."
+                    : "Enter a mobile number with 10 to 15 digits, or leave it blank.");
+        }
+        return phone;
+    }
+
     private static ResponseStatusException invalidCode() {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, "That code is invalid or expired. Check your email or request a new code.");
     }
@@ -283,20 +292,23 @@ class AuthController {
                  @NotBlank @Size(max = 128) String password) {}
     record Registration(@NotBlank @Size(max = 100) String name,
                         @NotBlank @Email @Size(max = 254) String email,
+                        @NotBlank @Size(max = 32) String phone,
                         @NotBlank @Size(min = 15, max = 128) String password) {}
     record Verification(@NotBlank @Pattern(regexp = "[0-9]{6}") String code) {}
 
     private static final class PendingRegistration {
         final String email;
         final String name;
+        final String phone;
         final String passwordHash;
         final String codeHash;
         final Instant expiresAt;
         int attempts;
 
-        PendingRegistration(String email, String name, String passwordHash, String codeHash, Instant expiresAt) {
+        PendingRegistration(String email, String name, String phone, String passwordHash, String codeHash, Instant expiresAt) {
             this.email = email;
             this.name = name;
+            this.phone = phone;
             this.passwordHash = passwordHash;
             this.codeHash = codeHash;
             this.expiresAt = expiresAt;

@@ -2,6 +2,11 @@ import { checkoutLoginHeaders } from './checkoutDevice'
 
 export type Account = { id: string; name: string; email: string; phone?: string | null; birthdayMd?: number | null; birthDate?: string | null; googleLinked?: boolean; mfaEnabled?: boolean }
 
+export function normalizeAccountPhone(input: string) {
+  const compact = input.trim().replace(/[ ().-]/g, '')
+  return /^\+?[0-9]{10,15}$/.test(compact) ? compact : null
+}
+
 export async function updateProfile(name: string, phone: string, email: string, birthDate?: string): Promise<Account | { verificationRequired: true }> {
   return authRequest('profile', { method: 'POST', headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
     body: JSON.stringify({ name, phone, email, birthDate }) }).then(response => response.json())

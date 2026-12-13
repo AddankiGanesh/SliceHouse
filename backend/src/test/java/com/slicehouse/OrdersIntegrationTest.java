@@ -2,8 +2,10 @@ package com.slicehouse;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -11,10 +13,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
@@ -62,6 +66,51 @@ class OrdersIntegrationTest {
             database.update("INSERT INTO customer_account(email, display_name, password_hash) VALUES (?, ?, ?)",
                     account, "Test Customer", "unused");
         }
+    }
+
+    @Test
+    void requiresRegistrationPhoneAndStoresItWithTheVerifiedAccount() throws Exception {
+        var session = new MockHttpSession();
+        String registration = """
+                {"name":"New Customer","email":"new@example.test","password":"registration-test-password"%s}
+                """;
+        for (String phone : new String[] { "", ",\"phone\":\"123456789\"" }) {
+            mvc.perform(post("/api/auth/register").session(session).with(csrf())
+                            .contentType("application/json").content(registration.formatted(phone)))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post("/api/auth/register").session(session).with(csrf())
+                        .contentType("application/json").content(registration.formatted(",\"phone\":\"+91 98765-43210\"")))
+                .andExpect(status().isAccepted());
+
+        var message = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mail).send(message.capture());
+        var code = Pattern.compile("verification code is ([0-9]{6})").matcher(message.getValue().getText());
+        assertTrue(code.find());
+        mvc.perform(post("/api/auth/verify").session(session).with(csrf()).contentType("application/json")
+                        .content("{\"code\":\"" + code.group(1) + "\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.phone").value("+919876543210"));
+    }
+
+    @Test
+    void savesAnOptionalBirthdayWithTheFirstAddressAndKeepsItLocked() throws Exception {
+        String entry = """
+                {"label":"Home","birthDate":"2000-02-29","address":{"name":"Test Customer","phone":"9000000000",
+                 "street":"10 Example Lane","city":"Hyderabad","pin":"500001"}}
+                """;
+        mvc.perform(post("/api/addresses").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                        .contentType("application/json").content(entry.replace("2000", "2996")))
+                .andExpect(status().isBadRequest());
+        assertEquals(0, database.queryForObject("SELECT COUNT(*) FROM customer_address", Integer.class));
+        mvc.perform(post("/api/addresses").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                        .contentType("application/json").content(entry))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/addresses").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                        .contentType("application/json").content(entry.replace("2000", "2004").replace("Home", "Work")))
+                .andExpect(status().isBadRequest());
+        assertEquals(1, database.queryForObject("SELECT COUNT(*) FROM customer_address", Integer.class));
+        mvc.perform(get("/api/auth/me").with(user(ALICE).roles("CUSTOMER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.birthDate").value("2000-02-29"));
     }
 
     @Test

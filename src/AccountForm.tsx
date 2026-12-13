@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { authAction, mfaPending } from './auth'
+import { authAction, mfaPending, normalizeAccountPhone } from './auth'
 import type { Account, AuthDestination } from './auth'
 import GoogleSignIn from './GoogleSignIn'
 import { ForgotPassword } from './PasswordRecovery'
@@ -9,7 +9,7 @@ import { AuthenticatorSignIn } from './TwoFactor'
 type Mode = 'login' | 'register' | 'verify'
 
 export default function AccountForm({ onAccount, onBack, googleEnabled, destination = 'profile', initialMfa = false }: {
-  onAccount: (account: Account) => void
+  onAccount: (account: Account, registered?: boolean) => void
   onBack?: () => void
   googleEnabled: boolean
   destination?: AuthDestination
@@ -38,6 +38,24 @@ export default function AccountForm({ onAccount, onBack, googleEnabled, destinat
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>
+    if (mode === 'register') {
+      const { firstName, lastName } = data
+      const phone = normalizeAccountPhone(data.phone)
+      data.name = [firstName.trim(), lastName.trim()].filter(Boolean).join(' ')
+      if (!firstName.trim() || data.name.length > 100) {
+        setError('Enter your first name and keep your full name within 100 characters.')
+        event.currentTarget.querySelector<HTMLInputElement>('[name="firstName"]')?.focus()
+        return
+      }
+      if (!phone) {
+        setError('Enter a mobile number with 10 to 15 digits.')
+        event.currentTarget.querySelector<HTMLInputElement>('[name="phone"]')?.focus()
+        return
+      }
+      data.phone = phone
+      delete data.firstName
+      delete data.lastName
+    }
     setBusy(true)
     setError('')
     try {
@@ -46,7 +64,7 @@ export default function AccountForm({ onAccount, onBack, googleEnabled, destinat
       else {
         const result: Account | { mfaRequired: true } = await response.json()
         if ('mfaRequired' in result) setAuthenticating(true)
-        else onAccount(result)
+        else onAccount(result, mode === 'verify')
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Something went wrong. Try again.')
@@ -64,10 +82,16 @@ export default function AccountForm({ onAccount, onBack, googleEnabled, destinat
     <h3>{mode === 'verify' ? 'Check your email' : mode === 'register' ? 'Create your account' : 'Sign in'}</h3>
     {mode === 'verify' && <p>If this email can be registered, a six-digit code was sent to <strong>{email}</strong>. It expires in 10 minutes.</p>}
     <form key={mode} className="account-form" onSubmit={submit}>
-      {mode === 'register' && <label>Full name<input autoComplete="name" name="name" required maxLength={100}/></label>}
+      {mode === 'register' && <>
+        <label>First name<input autoComplete="given-name" name="firstName" required maxLength={100}/></label>
+        <label>Last name (optional)<input autoComplete="family-name" name="lastName" maxLength={100}/></label>
+      </>}
       {mode !== 'verify' && <>
         <label>Email address<input autoComplete="username" name="email" type="email" value={email}
           onChange={event => setEmail(event.target.value)} required maxLength={254}/></label>
+        {mode === 'register' && <label>Phone number
+          <input autoComplete="tel" name="phone" type="tel" required maxLength={32}/>
+        </label>}
         <label>Password
           <input name="password" type={showPassword ? 'text' : 'password'} required maxLength={128}
             minLength={mode === 'register' ? 15 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
