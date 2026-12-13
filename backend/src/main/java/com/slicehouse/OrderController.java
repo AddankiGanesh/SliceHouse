@@ -1,6 +1,7 @@
 package com.slicehouse;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -28,17 +29,30 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/orders")
 class OrderController {
     private final OrderService orders;
+    private final CheckoutDevice devices;
 
-    OrderController(OrderService orders) {
+    OrderController(OrderService orders, CheckoutDevice devices) {
         this.orders = orders;
+        this.devices = devices;
+    }
+
+    @PostMapping("/challenge")
+    DeviceChallenge challenge(Authentication user, @RequestHeader("Idempotency-Key") UUID key,
+                              @Valid @RequestBody Checkout checkout, HttpServletRequest request) {
+        return new DeviceChallenge(devices.issue(request, user.getName(), key, orders.fingerprint(checkout)));
     }
 
     @PostMapping
     ResponseEntity<?> place(Authentication user, @RequestHeader("Idempotency-Key") UUID key,
-                            @Valid @RequestBody Checkout checkout) {
+                            @RequestHeader(value = "X-Checkout-Challenge", required = false) UUID challenge,
+                            @RequestHeader(value = "X-Checkout-Proof", required = false) String proof,
+                            @Valid @RequestBody Checkout checkout, HttpServletRequest request) {
+        devices.verify(request, key, orders.fingerprint(checkout), challenge, proof);
         var order = orders.place(user.getName(), key, checkout);
         return ResponseEntity.status(order.replayed() ? HttpStatus.OK : HttpStatus.CREATED).body(order.receipt());
     }
+
+    record DeviceChallenge(UUID challenge) {}
 
     @GetMapping("/{number}/reorder")
     OrderService.Reorder reorder(Authentication user, @org.springframework.web.bind.annotation.PathVariable("number") UUID number) {

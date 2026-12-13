@@ -262,7 +262,7 @@ class OrderService {
                         row.getString("recipient_name"), row.getString("street"), row.getString("city"), row.getString("pin")));
     }
 
-    private String fingerprint(OrderController.Checkout checkout) {
+    String fingerprint(OrderController.Checkout checkout) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(mapper.writeValueAsBytes(checkout)));
         } catch (NoSuchAlgorithmException | JsonProcessingException exception) {

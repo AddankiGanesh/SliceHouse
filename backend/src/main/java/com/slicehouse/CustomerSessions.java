@@ -5,8 +5,12 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.security.PublicKey;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -24,17 +28,32 @@ class CustomerSessions {
     static final String PENDING_REGISTRATION = "pendingRegistration";
     private static final String ACCOUNT_ID = "sliceHouseAccountId";
     private static final String PRIMARY_AUTH_AT = "sliceHousePrimaryAuth";
+    static final String EXPIRES_AT = "sliceHouseSessionExpires";
     private final HttpSessionSecurityContextRepository sessions;
     private final HttpSessionCsrfTokenRepository csrf;
     private final JdbcTemplate database;
+    private final Duration maximumAge;
 
-    CustomerSessions(HttpSessionSecurityContextRepository sessions, HttpSessionCsrfTokenRepository csrf, JdbcTemplate database) {
+    CustomerSessions(HttpSessionSecurityContextRepository sessions, HttpSessionCsrfTokenRepository csrf,
+                     JdbcTemplate database, @Value("${slicehouse.session.maximum-age:8h}") Duration maximumAge) {
         this.sessions = sessions;
         this.csrf = csrf;
         this.database = database;
+        this.maximumAge = maximumAge;
     }
 
     void start(Authentication user, HttpServletRequest request, HttpServletResponse response) {
+        save(user, request, response);
+    }
+
+    void start(Authentication user, HttpServletRequest request, HttpServletResponse response, PublicKey key) {
+        var session = request.getSession();
+        session.setAttribute(EXPIRES_AT, Instant.now().plus(maximumAge));
+        session.setAttribute(CheckoutDevice.SESSION_KEY, key);
+        save(user, request, response);
+    }
+
+    private void save(Authentication user, HttpServletRequest request, HttpServletResponse response) {
         Principal principal;
         if (user.getPrincipal() instanceof Principal passwordUser) {
             principal = passwordUser;
@@ -65,8 +84,12 @@ class CustomerSessions {
 
     boolean isRecentlyAuthenticated(Authentication user, HttpServletRequest request) {
         var session = request.getSession(false);
-        return isCurrent(user) && session != null && session.getAttribute(PRIMARY_AUTH_AT) instanceof Instant authenticated
+        return isActive(user, request) && session != null && session.getAttribute(PRIMARY_AUTH_AT) instanceof Instant authenticated
                 && Instant.now().isBefore(authenticated.plusSeconds(300));
+    }
+
+    boolean isActive(Authentication user, HttpServletRequest request) {
+        return user != null && user.getPrincipal() instanceof Principal principal && matchesSession(principal, request);
     }
 
     boolean isCurrent(Authentication user) {
@@ -74,14 +97,14 @@ class CustomerSessions {
                 && sessionVersion(principal.getUsername()).filter(version -> version == principal.version).isPresent();
     }
 
-    OncePerRequestFilter revokeChangedPasswords() {
+    OncePerRequestFilter revokeInvalidSessions() {
         var logout = new SecurityContextLogoutHandler();
         return new OncePerRequestFilter() {
             @Override
             protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
                     throws ServletException, IOException {
                 Authentication user = SecurityContextHolder.getContext().getAuthentication();
-                if (user != null && user.getPrincipal() instanceof Principal && !matchesSession(user, request)) {
+                if (user != null && user.getPrincipal() instanceof Principal principal && !matchesSession(principal, request)) {
                     logout.logout(request, response, user);
                 }
                 chain.doFilter(request, response);
@@ -89,10 +112,14 @@ class CustomerSessions {
         };
     }
 
-    private boolean matchesSession(Authentication user, HttpServletRequest request) {
+    private boolean matchesSession(Principal principal, HttpServletRequest request) {
         var session = request.getSession(false);
         return session != null && session.getAttribute(ACCOUNT_ID) instanceof Long id
-                && accountId(user.getName()).filter(id::equals).isPresent() && isCurrent(user);
+                && session.getAttribute(EXPIRES_AT) instanceof Instant expires && Instant.now().isBefore(expires)
+                && database.query("SELECT id, session_version FROM customer_account WHERE email = ?",
+                        (row, index) -> Objects.equals(id, row.getLong(1))
+                                && principal.version == row.getLong(2), principal.getUsername())
+                        .stream().anyMatch(Boolean.TRUE::equals);
     }
 
     private Optional<Long> accountId(String email) {

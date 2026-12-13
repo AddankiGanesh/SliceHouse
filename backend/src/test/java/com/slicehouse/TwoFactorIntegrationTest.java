@@ -3,7 +3,9 @@ package com.slicehouse;
 import jakarta.servlet.http.Cookie;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.UUID;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +21,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static com.slicehouse.CheckoutDeviceIntegrationTest.browserKey;
+import static com.slicehouse.CheckoutDeviceIntegrationTest.sign;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -42,9 +46,11 @@ class TwoFactorIntegrationTest {
     @Autowired JdbcTemplate database;
     @Autowired PasswordEncoder passwords;
     @Autowired ObjectMapper json;
+    private KeyPair browser;
 
     @BeforeEach
-    void seed() {
+    void seed() throws Exception {
+        browser = browserKey();
         database.update("DELETE FROM order_confirmation");
         database.update("DELETE FROM order_line");
         database.update("DELETE FROM customer_order");
@@ -59,7 +65,7 @@ class TwoFactorIntegrationTest {
     }
 
     @Test
-    void requiresFactorForUnrememberedSignInButNotForPlacingOrders() throws Exception {
+    void requiresFactorAtSignInAndVerifiesCheckoutWithoutAnAdditionalAuthenticatorPrompt() throws Exception {
         var original = login(new MockHttpSession(), null, false);
         var otherSession = login(new MockHttpSession(), null, false);
         var setup = mvc.perform(post("/api/auth/mfa/setup").session(original).with(csrf().asHeader()))
@@ -98,17 +104,26 @@ class TwoFactorIntegrationTest {
         mvc.perform(post("/api/orders").session(login(new MockHttpSession(), null, true)).with(csrf().asHeader())
                         .header("Idempotency-Key", order).contentType("application/json").content(ORDER))
                 .andExpect(status().isUnauthorized());
-        mvc.perform(post("/api/orders").session(trustedLogin).with(csrf().asHeader())
-                        .header("Idempotency-Key", order).contentType("application/json").content(ORDER))
-                .andExpect(status().isCreated());
-        mvc.perform(post("/api/orders").session(trustedLogin).with(csrf().asHeader())
-                        .header("Idempotency-Key", order).contentType("application/json").content(ORDER))
-                .andExpect(status().isOk());
+        placeOrder(trustedLogin, order, 201);
+        placeOrder(challenge, order, 200);
         assertEquals(1, database.queryForObject("SELECT count(*) FROM customer_order", Integer.class));
+    }
+
+    private void placeOrder(MockHttpSession session, UUID order, int expectedStatus) throws Exception {
+        var response = mvc.perform(post("/api/orders/challenge").session(session).with(csrf().asHeader())
+                        .header("Idempotency-Key", order).contentType("application/json").content(ORDER))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        String challenge = json.readTree(response.getContentAsString()).get("challenge").asText();
+        mvc.perform(post("/api/orders").session(session).with(csrf().asHeader())
+                        .header("Idempotency-Key", order).header("X-Checkout-Challenge", challenge)
+                        .header("X-Checkout-Proof", sign(browser, challenge))
+                        .contentType("application/json").content(ORDER))
+                .andExpect(status().is(expectedStatus));
     }
 
     private MockHttpSession login(MockHttpSession session, Cookie cookie, boolean pending) throws Exception {
         var request = post("/api/auth/login").session(session).with(csrf().asHeader()).contentType("application/json")
+                .header(CheckoutDevice.PUBLIC_KEY_HEADER, Base64.getEncoder().encodeToString(browser.getPublic().getEncoded()))
                 .content("""
                         {"email":"%s","password":"%s"}
                         """.formatted(EMAIL, PASSWORD));

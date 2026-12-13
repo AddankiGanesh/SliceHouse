@@ -1,4 +1,5 @@
 import { csrfHeaders } from './auth'
+import { checkoutProof } from './checkoutDevice'
 import { parseAddressErrors } from './checkoutAddress'
 import type { Address, AddressErrors } from './checkoutAddress'
 
@@ -68,12 +69,15 @@ export async function submitOrder(checkout: Checkout, attempt: { body: string; k
   const key = saved ?? (attempt?.body === body ? attempt.key : crypto.randomUUID())
   remember({ body, key })
   try { sessionStorage.setItem(storageKey, key) } catch { /* Storage is optional. */ }
+  const headers = { 'Content-Type': 'application/json', 'Idempotency-Key': key, ...await csrfHeaders() }
+  const { challenge } = await orderResponse<{ challenge: string }>(
+    await fetch('/api/orders/challenge', { method: 'POST', cache: 'no-store', headers, body }),
+  )
+  const proof = await checkoutProof(challenge)
   const response = await fetch('/api/orders', {
     method: 'POST',
     cache: 'no-store',
-    headers: {
-      'Content-Type': 'application/json', 'Idempotency-Key': key, ...await csrfHeaders(),
-    },
+    headers: { ...headers, ...proof },
     body,
   }).catch(() => { throw new Error('Could not confirm your order. Retry this checkout to check its status.') })
   const order = await orderResponse<Order>(response)

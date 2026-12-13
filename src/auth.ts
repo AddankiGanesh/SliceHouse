@@ -1,3 +1,5 @@
+import { checkoutLoginHeaders } from './checkoutDevice'
+
 export type Account = { id: string; name: string; email: string; phone?: string | null; birthdayMd?: number | null; birthDate?: string | null; googleLinked?: boolean; mfaEnabled?: boolean }
 
 export async function updateProfile(name: string, phone: string, email: string, birthDate?: string): Promise<Account | { verificationRequired: true }> {
@@ -37,9 +39,10 @@ type AuthAction = 'login' | 'register' | 'verify' | 'logout' | 'password/forgot'
   | 'mfa/setup' | 'mfa/enable' | 'mfa/disable' | 'mfa/verify' | 'mfa/cancel'
 
 export async function authAction(path: AuthAction, data?: Record<string, string | boolean>) {
+  const device = path === 'login' || path === 'verify' ? await checkoutLoginHeaders() : {}
   return authRequest(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
+    headers: { 'Content-Type': 'application/json', ...await csrfHeaders(), ...device },
     body: data ? JSON.stringify(data) : undefined,
   })
 }
@@ -55,9 +58,10 @@ export async function mfaPending() {
 }
 
 export async function beginGoogle(destination: AuthDestination, password?: string) {
+  const device = password === undefined ? await checkoutLoginHeaders() : {}
   const response = await authRequest('google/start', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
+    headers: { 'Content-Type': 'application/json', ...await csrfHeaders(), ...device },
     body: JSON.stringify({ destination: destination.toUpperCase(), link: password !== undefined, password }),
   })
   const data = await response.json()

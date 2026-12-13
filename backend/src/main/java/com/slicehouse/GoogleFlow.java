@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.io.IOException;
+import java.security.PublicKey;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
@@ -70,7 +71,8 @@ class GoogleFlow {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "You are already signed in. Link Google from your profile.");
         }
         var target = body.link() ? Destination.PROFILE : body.destination();
-        request.getSession().setAttribute(INTENT, new Intent(target, linkingAccount, Instant.now().plusSeconds(300)));
+        var checkoutKey = body.link() ? null : CheckoutDevice.loginKey(request);
+        request.getSession().setAttribute(INTENT, new Intent(target, linkingAccount, Instant.now().plusSeconds(300), checkoutKey));
         return Map.of("url", AUTHORIZE + "/google");
     }
 
@@ -85,7 +87,7 @@ class GoogleFlow {
 
         var current = contexts.loadDeferredContext(request).get().getAuthentication();
         String expected = intent.linkingAccount();
-        if (expected == null ? current != null : !sessions.isCurrent(current) || !expected.equals(current.getName())) {
+        if (expected == null ? current != null : !sessions.isActive(current, request) || !expected.equals(current.getName())) {
             redirect(response, intent, "failed");
             return;
         }
@@ -95,7 +97,7 @@ class GoogleFlow {
             var local = UsernamePasswordAuthenticationToken.authenticated(email, null,
                     AuthorityUtils.createAuthorityList("ROLE_CUSTOMER"));
             if (expected == null) {
-                boolean challenged = twoFactor.startLogin(local, request, response);
+                boolean challenged = twoFactor.startLogin(local, request, response, intent.checkoutKey());
                 redirect(response, intent, challenged ? "mfa-required" : "success");
             } else {
                 sessions.start(local, request, response);
@@ -141,7 +143,7 @@ class GoogleFlow {
     }
 
     record Start(@NotNull Destination destination, boolean link, @Size(max = 128) String password) {}
-    record Intent(Destination destination, String linkingAccount, Instant expiresAt) {
+    record Intent(Destination destination, String linkingAccount, Instant expiresAt, PublicKey checkoutKey) {
         boolean isActive() { return Instant.now().isBefore(expiresAt); }
     }
     enum Destination { PROFILE, CHECKOUT }

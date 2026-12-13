@@ -181,7 +181,8 @@ class AuthController {
         }
         Account account = me(user);
         limits.clear("login-email", email);
-        return twoFactor.startLogin(user, request, response) ? Map.of("mfaRequired", true) : account;
+        return twoFactor.startLogin(user, request, response, CheckoutDevice.loginKey(request))
+                ? Map.of("mfaRequired", true) : account;
     }
 
     @PostMapping("/register")
@@ -220,6 +221,7 @@ class AuthController {
     @PostMapping("/verify")
     Account verify(@Valid @RequestBody Verification body, HttpServletRequest request, HttpServletResponse response) {
         limits.check("verify-ip", request.getRemoteAddr(), 30);
+        var checkoutKey = CheckoutDevice.loginKey(request);
         HttpSession session = request.getSession();
         synchronized (session) {
             if (!(session.getAttribute(REGISTRATION) instanceof PendingRegistration pending)
@@ -242,7 +244,7 @@ class AuthController {
             Account account = findAccount(pending.email).orElseThrow();
             var user = UsernamePasswordAuthenticationToken.authenticated(pending.email, null,
                     AuthorityUtils.createAuthorityList("ROLE_CUSTOMER"));
-            sessions.start(user, request, response);
+            sessions.start(user, request, response, checkoutKey);
             return account;
         }
     }

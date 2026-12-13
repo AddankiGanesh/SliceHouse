@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.PublicKey;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
@@ -47,10 +48,10 @@ class TwoFactorFlow {
         this.secureCookie = secureCookie;
     }
 
-    boolean startLogin(Authentication user, HttpServletRequest request, HttpServletResponse response) {
+    boolean startLogin(Authentication user, HttpServletRequest request, HttpServletResponse response, PublicKey checkoutKey) {
         var account = mfa.account(user.getName(), false);
         if (!mfa.enabled(account.id()) || mfa.trusted(account, trustedCookie(request))) {
-            sessions.start(user, request, response);
+            sessions.start(user, request, response, checkoutKey);
             return false;
         }
 
@@ -59,7 +60,7 @@ class TwoFactorFlow {
         var current = request.getSession(false);
         if (current != null) current.invalidate();
         SecurityContextHolder.clearContext();
-        request.getSession().setAttribute(LOGIN, new Pending(user.getName(), account.version(), Instant.now().plusSeconds(300)));
+        request.getSession().setAttribute(LOGIN, new Pending(user.getName(), account.version(), Instant.now().plusSeconds(300), checkoutKey));
         return true;
     }
 
@@ -82,7 +83,7 @@ class TwoFactorFlow {
         String trusted = mfa.finishLogin(pending.email(), pending.version(), input.code(), input.remember());
         var user = sessions.identity(pending.email(), pending.version());
         request.getSession().removeAttribute(LOGIN);
-        sessions.start(user, request, response);
+        sessions.start(user, request, response, pending.checkoutKey());
         if (trusted != null) {
             response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(TRUSTED, trusted)
                     .httpOnly(true).secure(secureCookie).sameSite("Lax").path("/")
@@ -153,7 +154,7 @@ class TwoFactorFlow {
 
     record Verify(@NotBlank @Size(max = 40) String code, boolean remember) {}
     record Code(@NotBlank @Size(max = 40) String code) {}
-    private record Pending(String email, long version, Instant expires) {}
+    private record Pending(String email, long version, Instant expires, PublicKey checkoutKey) {}
     private record Setup(String email, long version, byte[] secret, Instant expires) {}
 }
 

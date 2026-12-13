@@ -35,6 +35,10 @@ Try registering from the profile icon or from checkout. Registration verifies an
 
 The API uses Spring Security, Argon2id password hashes, CSRF protection and server-side sessions. The local profile permits HTTP on loopback. For a hosted environment, use HTTPS, serve or proxy the API under the same origin as the frontend, and configure your SMTP provider and sender using environment variables. The in-memory sessions and rate limits are scoped to one service instance.
 
+Customer sessions expire after 30 minutes of inactivity or eight hours after sign-in. Checkout uses a browser key created at sign-in and stored in IndexedDB. A single-use proof expires after two minutes and covers one checkout payload and idempotency key. Production requires HTTPS for browser crypto. Customers who clear site data need to sign in again. Set `SLICEHOUSE_PUBLIC_ORIGIN` to the storefront origin to enable the browser Origin check.
+
+On Render, set the web service's **Health Check Path** to `/health`. It returns HTTP 200 and `{"status":"up"}` when the application can respond. Render's built-in health checks monitor running instances. For one-minute uptime monitoring, point an external HTTP monitor at the backend's public `/health` URL. Regular inbound requests can keep a Free instance awake and consume the workspace's Free instance hours. See [Render's idle spin-down rules](https://render.com/articles/do-render-apps-sleep-or-have-cold-starts).
+
 ## Use PostgreSQL locally
 
 If PostgreSQL is running locally, connect as its administrator and create a dedicated database and login. In PowerShell, open `psql` using your installed version’s `bin` directory.

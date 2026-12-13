@@ -57,9 +57,9 @@ class SecurityConfig {
         return http.securityContext(context -> context.securityContextRepository(sessions))
                 .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens))
                 .requestCache(cache -> cache.disable())
-                .addFilterBefore(customers.revokeChangedPasswords(), CsrfFilter.class)
+                .addFilterBefore(customers.revokeInvalidSessions(), CsrfFilter.class)
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/images/**",
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/health", "/assets/**", "/images/**",
                                 "/google-logo.svg").permitAll()
                         .requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/auth/register",
                                 "/api/auth/verify", "/api/auth/providers", "/api/auth/google/start",

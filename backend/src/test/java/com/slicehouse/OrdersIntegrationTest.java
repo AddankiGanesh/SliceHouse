@@ -50,6 +50,7 @@ class OrdersIntegrationTest {
     @Autowired JdbcTemplate database;
     @Autowired OrderConfirmationMail confirmations;
     @MockitoBean JavaMailSender mail;
+    @MockitoBean CheckoutDevice devices;
 
     @BeforeEach
     void prepareDatabase() {
