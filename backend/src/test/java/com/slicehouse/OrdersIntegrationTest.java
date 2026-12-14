@@ -5,10 +5,13 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
@@ -37,6 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "slicehouse.orders.mail-poll-ms=3600000"
 })
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class OrdersIntegrationTest {
     private static final String ALICE = "alice@example.test";
     private static final String BOB = "bob@example.test";
@@ -66,6 +70,42 @@ class OrdersIntegrationTest {
             database.update("INSERT INTO customer_account(email, display_name, password_hash) VALUES (?, ?, ?)",
                     account, "Test Customer", "unused");
         }
+    }
+
+    @Test
+    void correlatesBrowserAndApiEventsWithoutLoggingInput(CapturedOutput output) throws Exception {
+        String trace = UUID.randomUUID().toString();
+        var response = mvc.perform(get("/api/orders?privateParameter=private-query-sample")
+                        .with(user(ALICE).roles("CUSTOMER")).header(RequestLog.TRACE_HEADER, trace))
+                .andExpect(status().isOk()).andExpect(header().exists(RequestLog.REQUEST_HEADER)).andReturn().getResponse();
+        String requestId = response.getHeader(RequestLog.REQUEST_HEADER);
+        assertTrue(RequestLog.validId(requestId));
+        String payload = """
+                {"traceId":"%s","events":[
+                  {"action":"CART_ADD","page":"MENU","source":"STOREFRONT","formValue":"private-form-sample"},
+                  {"action":"API_FAILED","page":"MENU","source":"ORDER_API","requestId":"%s","status":503}
+                ]}
+                """.formatted(trace, requestId);
+        mvc.perform(post(BrowserEvents.PATH).header("Sec-Fetch-Site", "same-origin")
+                        .contentType("application/json").content(payload))
+                .andExpect(status().isNoContent());
+        mvc.perform(post(BrowserEvents.PATH).header("Sec-Fetch-Site", "cross-site")
+                        .contentType("application/json").content(payload))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(BrowserEvents.PATH).header("Sec-Fetch-Site", "same-origin")
+                        .contentType("application/json").content(payload.replace("CART_ADD", "unexpected-private-text")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(BrowserEvents.PATH).header("Sec-Fetch-Site", "same-origin")
+                        .contentType("application/json").content(" ".repeat(8193)))
+                .andExpect(status().isPayloadTooLarge());
+        String logs = output.getAll();
+        assertTrue(logs.lines().anyMatch(line -> line.contains("api_request") && line.contains("OrderController.java")
+                && line.contains(trace) && line.contains(requestId)));
+        assertTrue(logs.lines().anyMatch(line -> line.contains("browser_action") && line.contains("CART_ADD") && line.contains(trace)));
+        assertTrue(logs.lines().anyMatch(line -> line.contains("browser_action") && line.contains("API_FAILED")
+                && line.contains("ERROR") && line.contains(requestId)));
+        assertTrue(!logs.contains("private-query-sample") && !logs.contains("private-form-sample")
+                && !logs.contains("unexpected-private-text"));
     }
 
     @Test
@@ -164,6 +204,69 @@ class OrdersIntegrationTest {
         mvc.perform(post("/api/orders/quote").with(user(ALICE).roles("CUSTOMER")).with(csrf())
                 .contentType("application/json").content(payload.replace("DELIVERY", "DINE_IN")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.deliveryPaise").value(0));
+    }
+
+    @Test
+    void pricesAndStoresConfiguredPizzasAndMixedPacks() throws Exception {
+        var payload = """
+                {"items":[{"id":"pizza:margherita:12:crust-cheese:corn","quantity":1,"unitPaise":1},
+                          {"id":"pack:birthday-8:mini-corn=3,mini-makhani=5","quantity":1}],
+                 "fulfillment":"DELIVERY","expectedTotalPaise":346500,%s}
+                """.formatted(ADDRESS);
+        mvc.perform(post("/api/orders/quote").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                        .contentType("application/json").content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.subtotalPaise").value(330000))
+                .andExpect(jsonPath("$.totalPaise").value(346500));
+        var response = mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType("application/json").content(payload))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.items[0].unitPaise").value(50400))
+                .andExpect(jsonPath("$.items[1].unitPaise").value(279600))
+                .andExpect(jsonPath("$.items[0].description").value(org.hamcrest.Matchers.containsString("Cheese burst")))
+                .andExpect(jsonPath("$.items[1].description").value(org.hamcrest.Matchers.containsString("5 × Makhani Paneer Mini Pizza")))
+                .andReturn().getResponse();
+        String order = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsString()).path("orderNumber").asText();
+        mvc.perform(get("/api/orders/{number}/reorder", order).with(user(ALICE).roles("CUSTOMER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[1].productId").value("pack:birthday-8:mini-corn=3,mini-makhani=5"));
+    }
+
+    @Test
+    void rejectsInvalidSizesToppingsAndPackCounts() throws Exception {
+        for (String id : new String[]{ "pizza:mini-corn:12:crust-hand:", "pizza:margherita:8:crust-hand:",
+                "pizza:margherita:10:crust-cheese:corn,corn,corn,corn", "pack:birthday-8:mini-corn=7",
+                "pack:birthday-8:mini-corn=9", "pack:birthday-8:mini-corn=4,mini-corn=4",
+                "pack:birthday-8:mini-corn=3,margherita=5", "pack:birthday-8:mini-corn=3,coca-cola=5" }) {
+            String payload = """
+                    {"items":[{"id":"%s","quantity":1}],"fulfillment":"DELIVERY"}
+                    """.formatted(id);
+            mvc.perform(post("/api/orders/quote").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                            .contentType("application/json").content(payload))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void pagesOrderHistoryWithTheCorrectLinesForEachOrder() throws Exception {
+        for (int quantity = 1; quantity <= 11; quantity++) {
+            String payload = """
+                    {"items":[{"id":"ketchup","quantity":%d},{"id":"margherita","quantity":1}],%s}
+                    """.formatted(quantity, ADDRESS);
+            mvc.perform(post("/api/orders").with(user(ALICE).roles("CUSTOMER")).with(csrf())
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
+                            .contentType("application/json").content(payload))
+                    .andExpect(status().isCreated());
+        }
+        var response = mvc.perform(get("/api/orders").with(user(ALICE).roles("CUSTOMER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.orders.length()").value(10))
+                .andExpect(jsonPath("$.orders[0].items[0].quantity").value(11))
+                .andExpect(jsonPath("$.orders[0].items[1].productId").value("margherita"))
+                .andExpect(jsonPath("$.orders[9].items[0].quantity").value(2))
+                .andReturn().getResponse();
+        String cursor = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsString()).path("next").asText();
+        mvc.perform(get("/api/orders").with(user(ALICE).roles("CUSTOMER")).param("before", cursor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.orders.length()").value(1))
+                .andExpect(jsonPath("$.orders[0].items[0].quantity").value(1))
+                .andExpect(jsonPath("$.next").doesNotExist());
     }
 
     @Test

@@ -59,6 +59,9 @@ export const fullMenu: MenuItem[] = [
     individualTotal: item.includes?.reduce((sum, entry) => sum + (individualPrices.get(entry) ?? 0), 0),
   })),
 ]
+export const comboComponents = new Map(Object.entries(extras).flatMap(([id, item]) =>
+  item.includes ? [[id, item.includes] as const] : []))
+export const partyPacks: Record<string, { name: string; quantity: number; meal?: string; includes?: string[] }> = catalog.partyPacks
 export const productTiles = new Map(Object.entries(extras).map(([id, { tile, sheet = 'food' }]) => [id, { tile, sheet }]))
 for (const [id, tile] of Object.entries({ 'coca-cola': 0, sprite: 1, 'lime-soda': 2, 'lava-cake': 3,
   'hazelnut-lava': 4, 'vanilla-lava': 5 })) productTiles.set(id, { tile, sheet: 'addons' })
@@ -66,8 +69,9 @@ export const sizes = Object.entries(catalog.sizes).map(([inches, size]) => ({ in
 export const crusts = Object.entries(catalog.crusts).map(([image, crust]) => ({ image, ...crust }))
 export const basePrice = catalog.crusts['crust-hand'].price
 export const taxRate = catalog.taxPercent / 100
-export const money = (amount: number) =>
-  new Intl.NumberFormat('en-IN', { currency: 'INR', style: 'currency', minimumFractionDigits: Number.isInteger(amount) ? 0 : 2 }).format(amount)
+const wholeRupees = new Intl.NumberFormat('en-IN', { currency: 'INR', style: 'currency', minimumFractionDigits: 0 })
+const rupeesWithPaise = new Intl.NumberFormat('en-IN', { currency: 'INR', style: 'currency', minimumFractionDigits: 2 })
+export const money = (amount: number) => (Number.isInteger(amount) ? wholeRupees : rupeesWithPaise).format(amount)
 export const asset = (name: string) => import.meta.env.BASE_URL + 'images/' + name + '.webp'
 
 export const toppingPhoto = (id: SolidTopping['id'], preferRoasted = true) =>

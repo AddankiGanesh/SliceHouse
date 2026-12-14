@@ -39,6 +39,22 @@ Customer sessions expire after 30 minutes of inactivity or eight hours after sig
 
 On Render, set the web service's **Health Check Path** to `/health`. It returns HTTP 200 and `{"status":"up"}` when the application can respond. Render's built-in health checks monitor running instances. For one-minute uptime monitoring, point an external HTTP monitor at the backend's public `/health` URL. Regular inbound requests can keep a Free instance awake and consume the workspace's Free instance hours. See [Render's idle spin-down rules](https://render.com/articles/do-render-apps-sleep-or-have-cold-starts).
 
+## Investigate storefront and backend errors
+
+In Render, open the Slice House web service and select **Logs** for runtime output. The backend writes structured JSON to standard output. Each event has a timestamp, severity, service name and source. Search for an `event`, `requestId`, or `traceId`, and set the time range to when the issue occurred. `traceId` is the storefront support reference shown on checkout and page errors. It correlates activity from that page with API requests. [Render runtime logs](https://render.com/docs/logging)
+
+Use `browser_action` to inspect actions such as `CART_ADD`, `CHECKOUT_OPEN` and `PAYMENT_FAILED`. Use `api_request` to inspect the server route, HTTP status and latency, and `api_exception` for exceptions that reached the request filter. The route uses placeholders in place of order IDs and other parameters. Email submission and retry events report the result of the SMTP attempt. The email provider dashboard shows delivery to the recipient's mail server.
+
+Browser events omit typed values, payment details, credentials, and free-text error messages. They can be lost while the browser is offline and are intended for diagnostics. Keep the order and payment records as the source for financial reconciliation. For the extra detail on routine requests or ineligible password resets, set `LOGGING_LEVEL_COM_SLICEHOUSE=DEBUG` on the backend while investigating.
+
+## Ordering interruptions and maintenance
+
+The storefront checks `/api/service-status` when it loads or encounters a connection failure. Customers can check again and keep browsing the loaded menu. Existing Razorpay orders can be checked during maintenance. When Razorpay reports no captured or active attempt, an interrupted order can resume with its original Razorpay order ID.
+
+Set `SLICEHOUSE_MAINTENANCE_ENABLED=true` to pause new checkouts. For advance notice, also set `SLICEHOUSE_MAINTENANCE_STARTS_AT` to an ISO 8601 UTC timestamp such as `2026-12-20T17:00:00Z`. `SLICEHOUSE_MAINTENANCE_RESUMES_AT` is an optional estimate shown to customers. Set `SLICEHOUSE_MAINTENANCE_ENABLED=false` to reopen ordering when work is complete. The `/health` liveness endpoint stays available during maintenance.
+
+Publish the `status` directory as a separate static site to make the branded fallback reachable when the main web service is down. Its **Try Slice House again** link points to the storefront. For automatic fallback at the storefront URL during unexpected outages, configure a separately hosted proxy to serve the status page when the HTML origin is unreachable. Render's custom maintenance page URL is available for planned maintenance on paid web services. [Render maintenance mode](https://render.com/docs/maintenance-mode)
+
 ## Use PostgreSQL locally
 
 If PostgreSQL is running locally, connect as its administrator and create a dedicated database and login. In PowerShell, open `psql` using your installed version’s `bin` directory.

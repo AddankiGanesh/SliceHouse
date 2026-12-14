@@ -119,6 +119,26 @@ class RazorpayPaymentsIntegrationTest {
     }
 
     @Test
+    void resumesOnlyTheOwnedOriginalPaymentAndWaitsForActiveAttempts() throws Exception {
+        String number = start();
+        doReturn(List.of()).when(gateway).orderPayments(GATEWAY_ORDER);
+        mvc.perform(post("/api/orders/{number}/check-payment", number).with(user(OWNER).roles("CUSTOMER")).with(csrf()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_RETRYABLE"));
+        mvc.perform(post("/api/orders/{number}/resume-payment", number).with(user(OTHER).roles("CUSTOMER")).with(csrf()))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/orders/{number}/resume-payment", number).with(user(OWNER).roles("CUSTOMER")).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.razorpayOrderId").value(GATEWAY_ORDER));
+        doReturn(List.of(payment(TOTAL, "INR", "authorized"))).when(gateway).orderPayments(GATEWAY_ORDER);
+        mvc.perform(post("/api/orders/{number}/resume-payment", number).with(user(OWNER).roles("CUSTOMER")).with(csrf()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.razorpayOrderId").doesNotExist());
+        doReturn(List.of(payment(TOTAL, "INR", "captured"))).when(gateway).orderPayments(GATEWAY_ORDER);
+        mvc.perform(post("/api/orders/{number}/resume-payment", number).with(user(OWNER).roles("CUSTOMER")).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.orderNumber").value(number));
+        verify(gateway, times(1)).createOrder(number, TOTAL);
+        assertEquals(1, receiptCount());
+    }
+
+    @Test
     void retriesFailedSetupWithTheSamePendingOrderAndCanRecoverWithoutAWebhook() throws Exception {
         UUID key = UUID.randomUUID();
         doThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY)).doReturn(GATEWAY_ORDER)

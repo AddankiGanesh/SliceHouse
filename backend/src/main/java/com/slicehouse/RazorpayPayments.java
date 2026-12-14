@@ -54,14 +54,10 @@ class RazorpayPayments {
         });
         if (pending.paymentId() != null) return orders.receipt(pending.id());
         if (placement.replayed()) {
-            var payments = gateway.orderPayments(pending.gatewayOrder());
-            for (var payment : payments) {
-                if ("captured".equals(payment.status())) return complete(pending, payment, null);
-            }
-            if (payments.stream().anyMatch(payment -> "authorized".equals(payment.status()))) throw awaitingCapture();
+            var captured = checkGateway(pending);
+            if (captured.isPresent()) return captured.get();
         }
-        return new Instructions(pending.number(), gateway.keyId(), pending.gatewayOrder(), pending.amount(),
-                RazorpayGateway.CURRENCY, pending.mode());
+        return instructions(pending);
     }
 
     OrderService.Receipt check(String email, String number) {
@@ -70,12 +66,32 @@ class RazorpayPayments {
         if (order.paymentId() != null) return orders.receipt(order.id());
         gateway.requireEnabled();
         requireMode(order.mode());
-        if (order.gatewayOrder() != null) {
-            for (var payment : gateway.orderPayments(order.gatewayOrder())) {
-                if ("captured".equals(payment.status())) return complete(order, payment, null);
-            }
+        return checkGateway(order).orElseThrow(RetryablePayment::new);
+    }
+
+    Object resume(String email, String number) {
+        limits.check("razorpay-confirm", email, 80);
+        var order = owned(email, number, false);
+        if (order.paymentId() != null) return orders.receipt(order.id());
+        gateway.requireEnabled();
+        requireMode(order.mode());
+        var captured = checkGateway(order);
+        return captured.isPresent() ? captured.get() : instructions(order);
+    }
+
+    private Optional<OrderService.Receipt> checkGateway(Pending order) {
+        if (order.gatewayOrder() == null) throw awaitingCapture();
+        var attempts = gateway.orderPayments(order.gatewayOrder());
+        for (var payment : attempts) {
+            if ("captured".equals(payment.status())) return Optional.of(complete(order, payment, null));
         }
-        throw awaitingCapture();
+        if (attempts.stream().anyMatch(payment -> !"failed".equals(payment.status()))) throw awaitingCapture();
+        return Optional.empty();
+    }
+
+    private Instructions instructions(Pending pending) {
+        return new Instructions(pending.number(), gateway.keyId(), pending.gatewayOrder(), pending.amount(),
+                RazorpayGateway.CURRENCY, pending.mode());
     }
 
     OrderService.Receipt confirm(String email, String number, Confirmation confirmation) {
@@ -167,7 +183,13 @@ class RazorpayPayments {
     }
 
     private static ResponseStatusException awaitingCapture() {
-        return new ResponseStatusException(HttpStatus.CONFLICT, "Razorpay has not confirmed capture yet. Retry this checkout to check payment status.");
+        return new ResponseStatusException(HttpStatus.CONFLICT, "Razorpay hasn’t confirmed this payment yet. Check its status again in a moment.");
+    }
+
+    static final class RetryablePayment extends ResponseStatusException {
+        RetryablePayment() {
+            super(HttpStatus.CONFLICT, "Razorpay has no completed or active payment for this order. You can resume the same payment.");
+        }
     }
 
     private static ResponseStatusException invalidEvent() {

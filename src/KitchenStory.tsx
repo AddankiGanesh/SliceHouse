@@ -1,12 +1,13 @@
-import { Component, lazy, Suspense, useRef, useState } from 'react'
+import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { motion, useMotionValueEvent, useInView, useReducedMotion, useScroll, useSpring, useTransform } from 'motion/react'
 import { asset } from './menu'
 
 const KitchenScene = lazy(() => import('./KitchenScene'))
 
-function KitchenStill() {
-  return <div className="kitchen-still"><img src={asset('cheese-pull-hero')} alt="" loading="lazy"/></div>
+function KitchenStill({ onReady }: { onReady?: () => void }) {
+  return <div className="kitchen-still"><img src={asset('cheese-pull-hero')} alt="" fetchPriority="high"
+    decoding="async" onLoad={onReady} onError={onReady}/></div>
 }
 
 class KitchenFallback extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -38,6 +39,17 @@ export default function KitchenStory() {
   const { scrollYProgress } = useScroll({ target: section, offset: ['start start', 'end end'] })
   const progress = useSpring(scrollYProgress, { stiffness: 120, damping: 24, mass: .65 })
   const [step, setStep] = useState(0)
+  const [heroReady, setHeroReady] = useState(false)
+  const [sceneReady, setSceneReady] = useState(false)
+  useEffect(() => {
+    if (!heroReady || !near || reduced) return
+    if (typeof window.requestIdleCallback === 'function') {
+      const idle = window.requestIdleCallback(() => setSceneReady(true), { timeout: 900 })
+      return () => window.cancelIdleCallback(idle)
+    }
+    const timer = window.setTimeout(() => setSceneReady(true), 200)
+    return () => window.clearTimeout(timer)
+  }, [heroReady, near, reduced])
   useMotionValueEvent(progress, 'change', value => {
     setStep(chapters.reduce<number>((last, [start], index) => value >= start ? index : last, 0))
   })
@@ -49,9 +61,9 @@ export default function KitchenStory() {
   return <section className={'kitchen-story' + (reduced ? ' kitchen-reduced' : '')} ref={section} aria-label="From dough to table">
     <motion.div className="kitchen-viewport" data-stage={step} style={{ backgroundColor }}>
       <div className="kitchen-scene" aria-hidden="true">
-        {near && !reduced
+        {sceneReady && !reduced
           ? <KitchenFallback><Suspense fallback={<KitchenStill/>}><KitchenScene progress={progress}/></Suspense></KitchenFallback>
-          : <KitchenStill/>}
+          : <KitchenStill onReady={() => setHeroReady(true)}/>}
       </div>
       <div className="wrap chapter">
         <motion.div key={label} initial={reduced ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .28, ease: 'easeOut' }}>

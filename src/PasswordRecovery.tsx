@@ -24,7 +24,7 @@ export function ForgotPassword({ initialEmail = '', onBack }: { initialEmail?: s
     }
   }
 
-  return <div className="account-body">
+  return <div className="account-body recovery-panel">
     <h3>{sent ? 'Check your email' : 'Forgot your password?'}</h3>
     {sent ? <p role="status">If this email has a Slice House password account, we sent a reset link. It expires in 20 minutes.</p>
       : <form className="account-form" onSubmit={submit}>
@@ -69,7 +69,7 @@ export function ResetPassword({ token, onDone }: { token: string; onDone: () => 
 
   if (requesting) return <ForgotPassword onBack={onDone}/>
 
-  return <div className="account-body">
+  return <div className="account-body recovery-panel">
     <h3>{complete ? 'Password updated' : 'Choose a new password'}</h3>
     {complete ? <>
       <p role="status">Your existing sessions have ended. Sign in with your new password.</p>

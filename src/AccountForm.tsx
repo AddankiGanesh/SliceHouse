@@ -77,7 +77,7 @@ export default function AccountForm({ onAccount, onBack, googleEnabled, destinat
 
   if (recovering) return <ForgotPassword initialEmail={email} onBack={() => setRecovering(false)}/>
 
-  return <div className="account-body">
+  return <div className="account-body account-entry">
     {onBack && <button className="text-button" type="button" onClick={onBack} disabled={busy}>Back to cart</button>}
     <h3>{mode === 'verify' ? 'Check your email' : mode === 'register' ? 'Create your account' : 'Sign in'}</h3>
     {mode === 'verify' && <p>If this email can be registered, a six-digit code was sent to <strong>{email}</strong>. It expires in 10 minutes.</p>}

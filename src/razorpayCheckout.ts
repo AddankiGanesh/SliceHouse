@@ -1,3 +1,5 @@
+import { recordBrowserEvent } from './browserEvents'
+
 type PaymentResult = {
   razorpay_order_id: string
   razorpay_payment_id: string
@@ -27,7 +29,10 @@ type CheckoutOptions = {
   modal: { ondismiss: () => void }
 }
 
-type CheckoutConstructor = new (options: CheckoutOptions) => { open: () => void }
+type CheckoutConstructor = new (options: CheckoutOptions) => {
+  open: () => void
+  on: (event: 'payment.failed', listener: () => void) => void
+}
 type RazorpayWindow = Window & { Razorpay?: CheckoutConstructor }
 let scriptLoad: Promise<CheckoutConstructor> | undefined
 
@@ -40,7 +45,8 @@ function loadCheckout() {
     const fail = () => {
       window.clearTimeout(timeout)
       script.remove()
-      reject(new Error('Razorpay checkout could not load. Try again to continue your existing checkout.'))
+      recordBrowserEvent('PAYMENT_FAILED', 'PAYMENT')
+      reject(new Error('Razorpay didn’t open. Check payment status to see whether you can resume the same order.'))
     }
     const timeout = window.setTimeout(fail, 15_000)
     script.onload = () => {
@@ -63,7 +69,7 @@ export async function payWithRazorpay(order: PaymentInstructions, email: string,
   popup(true)
   try {
     return await new Promise<PaymentResult>((resolve, reject) => {
-      new Checkout({
+      const checkout = new Checkout({
         key: order.keyId,
         order_id: order.razorpayOrderId,
         amount: order.amount,
@@ -72,8 +78,10 @@ export async function payWithRazorpay(order: PaymentInstructions, email: string,
         description: order.razorpayMode === 'live' ? 'Slice House order' : 'Test order',
         prefill: { email },
         handler: resolve,
-        modal: { ondismiss: () => reject(new Error('Checkout closed. Select Pay online again to check or resume this payment.')) },
-      }).open()
+        modal: { ondismiss: () => reject(new Error('Razorpay closed before Slice House confirmed payment. Check payment status before trying again.')) },
+      })
+      checkout.on('payment.failed', () => recordBrowserEvent('PAYMENT_FAILED', 'PAYMENT'))
+      checkout.open()
     })
   } finally {
     popup(false)

@@ -14,14 +14,19 @@ import java.time.DayOfWeek;
 import java.util.Locale;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -76,18 +81,25 @@ class OrderService {
         limits.check("order", Long.toString(customer), 20);
         String orderNumber = UUID.randomUUID().toString();
         var paymentMode = checkout.payment() == OrderController.Payment.RAZORPAY ? gateway.mode() : null;
-        database.update("""
+        String insertOrder = """
                 INSERT INTO customer_order
                 (order_number, customer_id, idempotency_key, request_hash, placed_at, payment,
                  recipient_name, phone, street, city, pin, subtotal_paise, tax_paise, total_paise, fulfillment, store_id,
                  coupon, discount_paise, delivery_paise, razorpay_mode)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, orderNumber, customer, key.toString(), requestHash, created, checkout.payment().name(),
+                """;
+        Object[] values = { orderNumber, customer, key.toString(), requestHash, created, checkout.payment().name(),
                 address.name(), address.phone(), address.street(), address.city(),
                 address.pin(), bill.subtotalPaise(), bill.taxPaise(), bill.totalPaise(), destination.mode().name(),
                 destination.storeId(), bill.coupon(), bill.discountPaise(), bill.deliveryPaise(),
-                paymentMode == null ? null : paymentMode.name());
-        Long id = database.queryForObject("SELECT id FROM customer_order WHERE order_number = ?", Long.class, orderNumber);
+                paymentMode == null ? null : paymentMode.name() };
+        var generatedId = new GeneratedKeyHolder();
+        database.update(connection -> {
+            var statement = connection.prepareStatement(insertOrder, new String[] { "id" });
+            new ArgumentPreparedStatementSetter(values).setValues(statement);
+            return statement;
+        }, generatedId);
+        long id = Objects.requireNonNull(generatedId.getKey(), "The order insert did not return an ID").longValue();
         var rows = IntStream.range(0, items.size()).mapToObj(index -> {
             Line line = items.get(index);
             return new Object[] { id, index, line.name, line.description, line.quantity, line.unitPaise, line.productId };
@@ -212,7 +224,9 @@ class OrderService {
                   AND (payment <> 'RAZORPAY' OR razorpay_payment_id IS NOT NULL)
                 ORDER BY id DESC LIMIT ?
                 """, OrderService::summary, customer, before == null ? Long.MAX_VALUE : before, PAGE_SIZE + 1);
-        var results = page.stream().limit(PAGE_SIZE).map(this::receipt).toList();
+        var orders = page.subList(0, Math.min(page.size(), PAGE_SIZE));
+        var lines = historyLines(orders);
+        var results = orders.stream().map(order -> receipt(order, lines.getOrDefault(order.id, List.of()))).toList();
         Long next = page.size() > PAGE_SIZE ? page.get(PAGE_SIZE - 1).id : null;
         return new History(results, next);
     }
@@ -254,11 +268,34 @@ class OrderService {
 
     record Reorder(List<Line> items, List<String> skipped) {}
 
+    private Map<Long, List<Line>> historyLines(List<Summary> orders) {
+        if (orders.isEmpty()) return Map.of();
+        String placeholders = String.join(", ", Collections.nCopies(orders.size(), "?"));
+        var lines = new HashMap<Long, List<Line>>();
+        Object[] ids = orders.stream().map(Summary::id).toArray();
+        database.query("""
+                SELECT order_id, pizza_name, description, quantity, unit_paise, product_id FROM order_line
+                WHERE order_id IN (%s) ORDER BY order_id, line_number
+                """.formatted(placeholders), row -> {
+            lines.computeIfAbsent(row.getLong("order_id"), ignored -> new ArrayList<>()).add(readLine(row));
+        }, ids);
+        return lines;
+    }
+
     private Receipt receipt(Summary order) {
         var lines = database.query("""
                 SELECT pizza_name, description, quantity, unit_paise, product_id FROM order_line
                 WHERE order_id = ? ORDER BY line_number
-                """, (row, index) -> new Line(row.getString(1), row.getString(2), row.getInt(3), row.getLong(4), row.getString(5)), order.id);
+                """, (row, index) -> readLine(row), order.id);
+        return receipt(order, lines);
+    }
+
+    private static Line readLine(ResultSet row) throws SQLException {
+        return new Line(row.getString("pizza_name"), row.getString("description"), row.getInt("quantity"),
+                row.getLong("unit_paise"), row.getString("product_id"));
+    }
+
+    private Receipt receipt(Summary order, List<Line> lines) {
         return new Receipt(order.number, order.placedAt, order.payment, order.razorpayMode, order.subtotal, order.tax,
                 order.total, order.coupon, order.discount, order.delivery, lines, order.destination);
     }

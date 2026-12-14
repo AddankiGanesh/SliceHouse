@@ -177,5 +177,11 @@
       "extra": 200
     }
   },
+  "partyPacks": {
+    "party-6": {"name": "Party of 6", "quantity": 6, "meal": "mini-meal-cola"},
+    "party-9": {"name": "Party of 9", "quantity": 9, "meal": "pizza-fries-meal"},
+    "party-12": {"name": "Party of 12", "quantity": 12, "meal": "pizza-fries-dessert-meal"},
+    "birthday-8": {"name": "Birthday Pack for 8", "quantity": 8, "includes": ["mini-corn", "coca-cola", "lava-cake"]}
+  },
   "taxPercent": 5
 }

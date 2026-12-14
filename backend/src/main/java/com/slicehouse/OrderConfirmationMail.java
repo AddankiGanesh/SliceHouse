@@ -60,11 +60,15 @@ class OrderConfirmationMail {
                 sender.send(message);
                 database.update("UPDATE order_confirmation SET sent_at = ? WHERE order_id = ?",
                         OffsetDateTime.now(), order.id);
+                log.atInfo().addKeyValue("event", "receipt_mail_submitted").addKeyValue("orderNumber", order.number)
+                        .log("Order confirmation email submitted to the mail provider");
             } catch (MailException exception) {
                 long minutes = 1L << Math.min(order.attempts, 6);
                 database.update("UPDATE order_confirmation SET next_attempt_at = ? WHERE order_id = ?",
                         OffsetDateTime.now().plusMinutes(minutes), order.id);
-                log.warn("Order confirmation email could not be sent. Delivery will retry.");
+                log.atWarn().addKeyValue("event", "receipt_mail_retry").addKeyValue("orderNumber", order.number)
+                        .addKeyValue("retryInMinutes", minutes).addKeyValue("exception.type", exception.getClass().getName())
+                        .log("Order confirmation email could not be sent. Delivery will retry");
             }
         }
     }

@@ -34,16 +34,19 @@ class OrderController {
     private final OrderService orders;
     private final CheckoutDevice devices;
     private final RazorpayPayments payments;
+    private final HealthController availability;
 
-    OrderController(OrderService orders, CheckoutDevice devices, RazorpayPayments payments) {
+    OrderController(OrderService orders, CheckoutDevice devices, RazorpayPayments payments, HealthController availability) {
         this.orders = orders;
         this.devices = devices;
         this.payments = payments;
+        this.availability = availability;
     }
 
     @PostMapping("/challenge")
     DeviceChallenge challenge(Authentication user, @RequestHeader("Idempotency-Key") UUID key,
                               @Valid @RequestBody Checkout checkout, HttpServletRequest request) {
+        requireOpenCheckout();
         return new DeviceChallenge(devices.issue(request, user.getName(), key, orders.fingerprint(checkout)));
     }
 
@@ -52,6 +55,7 @@ class OrderController {
                             @RequestHeader(value = "X-Checkout-Challenge", required = false) UUID challenge,
                             @RequestHeader(value = "X-Checkout-Proof", required = false) String proof,
                             @Valid @RequestBody Checkout checkout, HttpServletRequest request) {
+        requireOpenCheckout();
         devices.verify(request, key, orders.fingerprint(checkout), challenge, proof);
         if (checkout.payment() == Payment.RAZORPAY) {
             return ResponseEntity.ok(payments.start(user.getName(), key, checkout));
@@ -65,6 +69,12 @@ class OrderController {
 
     record DeviceChallenge(UUID challenge) {}
 
+    private void requireOpenCheckout() {
+        if (availability.checkoutPaused()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Ordering is paused for maintenance.");
+        }
+    }
+
     @PostMapping("/{number}/confirm-payment")
     OrderService.Receipt confirmPayment(Authentication user, @PathVariable UUID number,
                                         @RequestBody RazorpayPayments.Confirmation confirmation) {
@@ -74,6 +84,12 @@ class OrderController {
     @PostMapping("/{number}/check-payment")
     OrderService.Receipt checkPayment(Authentication user, @PathVariable UUID number) {
         return payments.check(user.getName(), number.toString());
+    }
+
+    @PostMapping("/{number}/resume-payment")
+    Object resumePayment(Authentication user, @PathVariable UUID number) {
+        requireOpenCheckout();
+        return payments.resume(user.getName(), number.toString());
     }
 
     @GetMapping("/{number}/reorder")
@@ -94,6 +110,10 @@ class OrderController {
 
     @ExceptionHandler(ResponseStatusException.class)
     ResponseEntity<Map<String, String>> orderError(ResponseStatusException exception) {
+        if (exception instanceof RazorpayPayments.RetryablePayment) {
+            return ResponseEntity.status(exception.getStatusCode())
+                    .body(Map.of("message", exception.getReason(), "code", "PAYMENT_RETRYABLE"));
+        }
         return ResponseEntity.status(exception.getStatusCode()).body(Map.of("message", exception.getReason()));
     }
 

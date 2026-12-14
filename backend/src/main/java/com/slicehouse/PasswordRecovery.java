@@ -18,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -74,7 +75,19 @@ class PasswordRecovery {
         limits.check("forgot-ip", request.getRemoteAddr(), 20);
         try {
             limits.check("forgot-email", email, 3);
-            executor.execute(() -> issueAndSend(email));
+            String requestId = MDC.get("requestId");
+            String traceId = MDC.get("traceId");
+            executor.execute(() -> {
+                try (var requestContext = MDC.putCloseable("requestId", requestId);
+                     var traceContext = MDC.putCloseable("traceId", traceId)) {
+                    try {
+                        issueAndSend(email);
+                    } catch (RuntimeException failure) {
+                        log.atError().addKeyValue("event", "password_reset_failed")
+                                .addKeyValue("exception.type", failure.getClass().getName()).log("Password reset could not be processed");
+                    }
+                }
+            });
         } catch (TaskRejectedException | ResponseStatusException exception) {
             // The browser receives the same response for each eligible email and address limit.
         }
@@ -110,7 +123,10 @@ class PasswordRecovery {
 
     private void issueAndSend(String email) {
         var transport = mail.getIfAvailable();
-        if (transport == null || sender.isBlank() || origin == null) return;
+        if (transport == null || sender.isBlank() || origin == null) {
+            log.atError().addKeyValue("event", "password_reset_mail_unconfigured").log("Password reset mail configuration is incomplete");
+            return;
+        }
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -124,7 +140,10 @@ class PasswordRecovery {
                     customer.get(), tokenHash(token), OffsetDateTime.now().plusMinutes(20));
             return true;
         });
-        if (!Boolean.TRUE.equals(issued)) return;
+        if (!Boolean.TRUE.equals(issued)) {
+            log.atDebug().addKeyValue("event", "password_reset_not_eligible").log("No password reset was issued");
+            return;
+        }
 
         var message = new SimpleMailMessage();
         message.setFrom(sender);
@@ -135,8 +154,10 @@ class PasswordRecovery {
                 + "\n\nIf you did not request a password reset, you can ignore this email.");
         try {
             transport.send(message);
+            log.atInfo().addKeyValue("event", "password_reset_mail_submitted").log("Password reset email submitted to the mail provider");
         } catch (MailException exception) {
-            log.warn("Password reset email delivery failed.");
+            log.atError().addKeyValue("event", "password_reset_mail_failed")
+                    .addKeyValue("exception.type", exception.getClass().getName()).log("Password reset email delivery failed");
         }
     }
 

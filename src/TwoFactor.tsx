@@ -38,7 +38,7 @@ export function AuthenticatorSignIn({ onAccount, onBack }: { onAccount: (account
     onBack()
   }
 
-  return <div className="account-body">
+  return <div className="account-body mfa-sign-in">
     <h3>Verify your sign-in</h3>
     <p>Enter the current code from your authenticator app or a one-time recovery code.</p>
     <form className="account-form" onSubmit={verify}>

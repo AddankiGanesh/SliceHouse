@@ -1,3 +1,4 @@
+import { apiFetch } from './browserEvents'
 import { useCallback, useRef, useState } from 'react'
 import branches from '../shared/fulfillment-stores.json'
 import { csrfHeaders } from './auth'
@@ -14,7 +15,7 @@ export const addressLine = ({ street, city, pin }: Pick<Address, 'street' | 'cit
   [street, city, pin].filter(Boolean).join(', ')
 
 export async function saveAddress(label: string, address: Address, birthDate?: string) {
-  return orderResponse<SavedAddress>(await fetch('/api/addresses', {
+  return orderResponse<SavedAddress>(await apiFetch('/api/addresses', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...await csrfHeaders() },
     body: JSON.stringify({ label, address, birthDate }),
@@ -40,7 +41,7 @@ export function useAddressBook() {
     setState(current => current.owner === account.id
       ? { ...current, error: '' } : { owner: account.id, entries: null, error: '' })
     try {
-      const response = await fetch('/api/addresses', { cache: 'no-store', signal: controller.signal })
+      const response = await apiFetch('/api/addresses', { cache: 'no-store', signal: controller.signal })
       const entries = await orderResponse<SavedAddress[]>(response)
       if (!controller.signal.aborted) setState(current => {
         if (current.owner !== account.id) return current

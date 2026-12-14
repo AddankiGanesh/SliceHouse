@@ -56,13 +56,14 @@ class SecurityConfig {
     SecurityFilterChain security(HttpSecurity http, HttpSessionSecurityContextRepository sessions,
                                  HttpSessionCsrfTokenRepository csrfTokens, CustomerSessions customers) throws Exception {
         var paymentWebhook = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, RazorpayWebhook.PATH);
+        var diagnostics = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, BrowserEvents.PATH);
         return http.securityContext(context -> context.securityContextRepository(sessions))
-                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens).ignoringRequestMatchers(paymentWebhook))
+                .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens).ignoringRequestMatchers(paymentWebhook, diagnostics))
                 .requestCache(cache -> cache.disable())
                 .addFilterBefore(customers.revokeInvalidSessions(), CsrfFilter.class)
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(paymentWebhook).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/health", "/assets/**", "/images/**",
+                        .requestMatchers(paymentWebhook, diagnostics).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/health", HealthController.STATUS_PATH, "/assets/**", "/images/**",
                                 "/google-logo.svg").permitAll()
                         .requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/auth/register",
                                 "/api/auth/verify", "/api/auth/providers", "/api/auth/google/start",

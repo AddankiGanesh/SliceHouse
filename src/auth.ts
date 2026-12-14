@@ -1,3 +1,4 @@
+import { apiFetch } from './browserEvents'
 import { checkoutLoginHeaders } from './checkoutDevice'
 
 export type Account = { id: string; name: string; email: string; phone?: string | null; birthdayMd?: number | null; birthDate?: string | null; googleLinked?: boolean; mfaEnabled?: boolean }
@@ -14,20 +15,25 @@ export async function updateProfile(name: string, phone: string, email: string, 
 
 async function authRequest(path: string, init?: RequestInit) {
   try {
-    const response = await fetch('/api/auth/' + path, { ...init, cache: 'no-store' })
+    const response = await apiFetch('/api/auth/' + path, { ...init, cache: 'no-store' })
     if (response.ok && response.status !== 200) return response
     if (response.ok && response.headers.get('content-type')?.includes('application/json')) return response
 
     const body = await response.json().catch(() => null)
-    throw new Error(body?.message ?? 'Could not complete the request. Try again.')
+    const message = response.status >= 500 ? 'This part of Slice House is temporarily unavailable. Please try again shortly.'
+      : response.status === 429 ? 'There have been too many attempts. Wait a little and try again.'
+      : 'Could not complete the request. Try again.'
+    throw new Error(body?.message ?? message)
   } catch (error) {
-    if (error instanceof TypeError) throw new Error('The account service is unavailable. Try again shortly.')
+    if (error instanceof TypeError || error instanceof DOMException) {
+      throw new Error('We couldn’t reach Slice House. Check your connection and try again.')
+    }
     throw error
   }
 }
 
 export async function currentAccount(): Promise<Account | null> {
-  const response = await fetch('/api/auth/me', { cache: 'no-store' }).catch(() => null)
+  const response = await apiFetch('/api/auth/me', { cache: 'no-store' }).catch(() => null)
   if (response?.status === 401) return null
   if (!response?.ok || !response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('The account service is unavailable. Try again shortly.')
@@ -91,7 +97,7 @@ export function googleNotice(result?: string) {
     case 'link-conflict': return 'That Google account is already linked, or your Slice House account has a Google sign-in.'
     case 'unverified-email': return 'Use a verified Gmail or Google Workspace account, or register with your email and password.'
     case undefined: return ''
-    default: return 'Google sign-in was interrupted or expired. Please try again.'
+    default: return 'Google sign-in didn’t finish. Choose Continue with Google to try again. You can return to your cart afterward.'
   }
 }
 
