@@ -334,6 +334,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
   book: AddressBook; mode: Fulfillment; reorderNote: string | null; storeId: string; onStore: (id: string) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const couponDialog = useRef<HTMLDialogElement>(null)
   const [step, setStep] = useState<'cart' | 'authenticate' | 'onboarding' | 'checkout' | 'success'>(googleResult && googleResult !== 'success' && items.length ? 'authenticate' : 'cart')
   const [newAccount, setNewAccount] = useState<Account>()
   const [resumeGoogleCheckout] = useState((googleResult === 'success' || reorderNote !== null) && items.length > 0)
@@ -636,23 +637,35 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
             <button type="button" className="button secondary" disabled={checkoutBusy} onClick={() => apply(draft.trim().toUpperCase())}>Apply</button>
             {(draft || coupon) && <button type="button" disabled={checkoutBusy} className="text-button" onClick={() => apply('')}>Clear</button>}
           </div>
-          <details className="coupon-picker">
-            <summary>See all coupons</summary>
-            {deals.map(([key, , , terms]) => {
-              const reason = quote?.unavailable?.[key]
-              return <button key={key} type="button"
-                disabled={checkoutBusy || checking || !quote?.unavailable || Boolean(reason)}
-                onClick={event => { apply(key); event.currentTarget.closest('details')?.removeAttribute('open') }}>
-                <strong>{key}</strong> {terms}
-                {reason && <span>{reason}</span>}
-              </button>
-            })}
-          </details>
+          <button className="text-button coupon-trigger" type="button" aria-haspopup="dialog"
+            disabled={checkoutBusy} onClick={() => couponDialog.current?.showModal()}>See all coupons</button>
+          <dialog className="coupon-picker" ref={couponDialog} aria-labelledby="coupon-picker-title"
+            onCancel={event => event.stopPropagation()}
+            onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
+            <div className="coupon-picker-head">
+              <h3 id="coupon-picker-title">Coupons</h3>
+              <button className="icon-button" type="button" aria-label="Close coupons"
+                onClick={() => couponDialog.current?.close()}><Icon name="close"/></button>
+            </div>
+            <div className="coupon-picker-list">
+              {deals.map(([key, , , terms]) => {
+                const reason = quote?.unavailable?.[key]
+                return <button key={key} type="button"
+                  disabled={checkoutBusy || checking || !quote?.unavailable || Boolean(reason)}
+                  onClick={() => { apply(key); couponDialog.current?.close() }}>
+                  <strong>{key}</strong> {terms}
+                  {reason && <span>{reason}</span>}
+                </button>
+              })}
+            </div>
+          </dialog>
           {draft.trim() && draft.trim() !== coupon && <small>Only applied coupons count towards the total.</small>}
           {!checking && quote?.couponError && <p role="status" className="account-error">{quote.couponError} No coupon applied. You can still place your order.</p>}
           {pricingError && <p role="alert" className="account-error">{pricingError} <button type="button" className="text-button" onClick={() => apply(draft.trim())}>Retry</button></p>}
           {(checking || !quote) && !pricingError && <small role="status">Checking total…</small>}
-          {!checking && quote?.coupon && <small role="status">{quote.coupon} applied. You save {money(quote.discountPaise / 100)}.</small>}
+          {!checking && quote?.coupon && <small role="status">{quote.coupon} applied.
+            {quote.discountPaise > 0 && <> You save {money(quote.discountPaise / 100)}.</>}
+          </small>}
         </div>
         {quote ? <ReceiptTotals bill={quote} delivery={mode === 'DELIVERY'}/> :
           <Totals subtotal={subtotal} tax={tax} total={total} delivery={mode === 'DELIVERY' ? delivery : undefined}/>}

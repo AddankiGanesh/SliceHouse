@@ -169,8 +169,9 @@ class OrderService {
         else if (status.birthDate() != today.getMonthValue() * 100 + today.getDayOfMonth())
             unavailable.put("BIRTHDAY", "Available on your birthday in India.");
 
+        boolean freeDeliveryCoupon = "FREEDEL".equals(code);
         int percent = switch (code) {
-            case "" -> 0;
+            case "", "FREEDEL" -> 0;
             case "GANESH50" -> 50;
             case "FIRST3", "BIG10" -> 10;
             case "SAVE5" -> 5;
@@ -179,12 +180,16 @@ class OrderService {
             default -> -1;
         };
         String error = percent < 0 ? "Unknown coupon." : unavailable.get(code);
+        if (freeDeliveryCoupon && mode != OrderController.Fulfillment.DELIVERY) {
+            error = "This coupon is only available for delivery orders.";
+        }
         if (error != null) percent = 0;
         long discount = (subtotal * percent + 50) / 100;
         long tax = catalog.tax(subtotal - discount);
-        long delivery = mode == OrderController.Fulfillment.DELIVERY && subtotal <= 39900 ? 7900 : 0;
+        long delivery = mode == OrderController.Fulfillment.DELIVERY && subtotal <= 39900 && !freeDeliveryCoupon ? 7900 : 0;
+        String appliedCoupon = error == null && (freeDeliveryCoupon || percent > 0) ? code : null;
         return new Pricing(subtotal, tax, subtotal - discount + tax + delivery,
-                percent == 0 ? null : code, discount, delivery, unavailable, status.birthDate() == null, error);
+                appliedCoupon, discount, delivery, unavailable, status.birthDate() == null, error);
     }
 
     static int thursday(LocalDate today, long subtotal) {

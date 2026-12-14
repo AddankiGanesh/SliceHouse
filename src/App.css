@@ -462,9 +462,7 @@ h1 em { font-style: normal; }
 #birthday p { max-width:78ch; margin-bottom:1.2rem; }
 .coupon-panel { display:grid; gap:.55rem; border-block:1px solid var(--line); padding-block:1rem; }
 .coupon-panel input { width:0; flex:1; }
-.coupon-panel summary { cursor:pointer; font-weight:700; }
-.coupon-panel details p { font-size:.9rem; margin:.6rem 0; }
-.coupon-panel details div { display:flex; gap:.35rem; }
+.coupon-trigger { justify-self:start; }
 @media(max-width:800px) {
   .packs { grid-template-columns:1fr; }
   .packs article { display:grid; grid-template-columns:35% 1fr; align-items:center; }
@@ -484,14 +482,22 @@ h1 em { font-style: normal; }
   .deal-slide img { top:0; }
 }
 
-.coupon-picker button { display:block; width:100%; font-size:.85rem; text-align:left; border:0; border-top:1px solid var(--line); padding:.8rem .25rem; background:transparent; color:var(--ink); }
-.coupon-picker button strong { display:block; color:var(--dark-red); }
-.coupon-picker button:hover { background:var(--cream); }
+.coupon-picker { width:min(24rem, calc(100% - 2rem)); max-width:none; max-height:min(20rem, calc(100dvh - 2rem)); margin:auto; padding:0; overflow:hidden; border:1px solid var(--line); border-radius:14px; color:var(--ink); background:#fffdf9; }
+.coupon-picker[open] { display:flex; flex-direction:column; }
+.coupon-picker::backdrop { background:#21150e70; }
+.coupon-picker-head { display:flex; flex:none; align-items:center; justify-content:space-between; gap:.75rem; padding:.5rem .85rem; border-bottom:1px solid var(--line); }
+.coupon-picker-head h3 { margin:0; font-size:1.2rem; }
+.coupon-picker-list { min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+.coupon-picker-list button { display:block; width:100%; font-size:.85rem; text-align:left; border:0; padding:.8rem .85rem; background:transparent; color:var(--ink); }
+.coupon-picker-list button + button { border-top:1px solid var(--line); }
+.coupon-picker-list button:focus-visible { outline-offset:-3px; }
+.coupon-picker-list button strong { display:block; color:var(--dark-red); }
+.coupon-picker-list button:hover:not(:disabled) { background:var(--cream); }
 
 .deal-window + p { margin-top:1.25rem; }
-.coupon-picker button:disabled { opacity:1; color:#736760; background:#f7f4f0; }
-.coupon-picker button:disabled strong { color:inherit; }
-.coupon-picker button span { display:block; margin-top:.35rem; color:#5b4a40; font-weight:750; }
+.coupon-picker-list button:disabled { opacity:1; color:#736760; background:#f7f4f0; }
+.coupon-picker-list button:disabled strong { color:inherit; }
+.coupon-picker-list button span { display:block; margin-top:.35rem; color:#5b4a40; font-weight:750; }
 .checkout-addons { border-block:1px solid var(--line); padding:1rem 0; }
 .checkout-addons h3 { font-size:1.25rem; }
 .checkout-addons p { color:var(--muted); margin:.3rem 0 .75rem; }

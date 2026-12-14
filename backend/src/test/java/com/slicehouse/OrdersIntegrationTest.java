@@ -167,6 +167,32 @@ class OrdersIntegrationTest {
     }
 
     @Test
+    void manuallyEnteredFreeDeliveryWaivesOnlyTheDeliveryFee() throws Exception {
+        String payload = """
+                {"items":[{"id":"ketchup","quantity":1}],"coupon":" freedel ","fulfillment":"DELIVERY",%s}
+                """.formatted(ADDRESS);
+        mvc.perform(post("/api/orders/quote").with(user(BOB).roles("CUSTOMER")).with(csrf())
+                        .contentType("application/json").content(payload.replace(" freedel ", "")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deliveryPaise").value(7900))
+                .andExpect(jsonPath("$.totalPaise").value(8005))
+                .andExpect(jsonPath("$.unavailable.FREEDEL").doesNotExist());
+        mvc.perform(post("/api/orders/quote").with(user(BOB).roles("CUSTOMER")).with(csrf())
+                        .contentType("application/json").content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.coupon").value("FREEDEL"))
+                .andExpect(jsonPath("$.deliveryPaise").value(0)).andExpect(jsonPath("$.totalPaise").value(105));
+        mvc.perform(post("/api/orders").with(user(BOB).roles("CUSTOMER")).with(csrf())
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType("application/json").content(payload))
+                .andExpect(status().is2xxSuccessful()).andExpect(jsonPath("$.coupon").value("FREEDEL"))
+                .andExpect(jsonPath("$.discountPaise").value(0)).andExpect(jsonPath("$.deliveryPaise").value(0))
+                .andExpect(jsonPath("$.taxPaise").value(5)).andExpect(jsonPath("$.totalPaise").value(105));
+        mvc.perform(post("/api/orders/quote").with(user(BOB).roles("CUSTOMER")).with(csrf())
+                        .contentType("application/json").content(payload.replace("\"fulfillment\":\"DELIVERY\"", "\"fulfillment\":\"DINE_IN\"")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.coupon").doesNotExist())
+                .andExpect(jsonPath("$.couponError").value("This coupon is only available for delivery orders."));
+    }
+
+    @Test
     void firstThreeAndBirthdayAreLimited() throws Exception {
         var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
         String birthday = "{\"day\":" + today.getDayOfMonth() + ",\"month\":" + today.getMonthValue() + "}";

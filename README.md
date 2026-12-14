@@ -118,6 +118,29 @@ Existing customers can sign in with their password, choose **Link Google** in th
 
 For a hosted environment, register the deployed HTTPS callback with Google, set `SLICEHOUSE_GOOGLE_REDIRECT_URI` to that full URL, and route `/api` to Spring Boot on the same public origin as the frontend. Store the OAuth credentials as backend environment variables.
 
+## Send production email with Resend
+
+Signup verification, password resets and order confirmations share the backend SMTP settings. In Resend, verify a domain you control and create a sending API key. Use a From address on that verified domain.
+
+Set these environment variables on the Render backend. Replace the example sender and key before deploying.
+
+```dotenv
+SPRING_MAIL_HOST=smtp.resend.com
+SPRING_MAIL_PORT=2587
+SPRING_MAIL_USERNAME=resend
+SPRING_MAIL_PASSWORD=<Resend API key>
+SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH=true
+SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE=true
+SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED=true
+SPRING_MAIL_PROPERTIES_MAIL_SMTP_SSL_ENABLE=false
+SPRING_MAIL_PROPERTIES_MAIL_SMTP_SSL_CHECKSERVERIDENTITY=true
+SLICEHOUSE_MAIL_FROM=accounts@example.com
+SLICEHOUSE_PUBLIC_ORIGIN=https://slicehouse-3sxd.onrender.com
+```
+
+Port 2587 uses STARTTLS and is outside the SMTP ports listed as blocked by Render Free. After deployment, request a fresh password reset for a password account and check **Resend → Emails** and the receiving inbox. [Resend SMTP settings](https://resend.com/docs/send-with-smtp) · [Render SMTP port rules](https://render.com/articles/can-i-send-email-over-smtp-from-render)
+
+
 ## Password recovery
 
 Choose **Forgot password?** on the sign-in form and request a link using the email on the account. Spring Boot uses the SMTP settings already configured for registration. For Gmail, check the receiving inbox. With Mailpit, open the local inbox.
