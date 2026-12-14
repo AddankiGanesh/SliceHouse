@@ -24,8 +24,8 @@ class KitchenFallback extends Component<{ children: ReactNode }, { failed: boole
 
 const chapters = [
   [0, 'Dough', 'It starts', 'with dough.'],
-  [.105, 'Tomato', 'One slow', 'spiral.'],
-  [.19, 'Mozzarella', 'Let it', 'snow.'],
+  [.105, 'Tomato', 'Tomato', 'sauce.'],
+  [.19, 'Mozzarella', 'Fresh', 'mozzarella.'],
   [.275, 'Toppings', 'A little', 'colour.'],
   [.405, 'Oven', 'Into', 'the fire.'],
   [.655, 'Table', 'Hot out', 'of the oven.'],
@@ -54,8 +54,9 @@ export default function KitchenStory() {
     setStep(chapters.reduce<number>((last, [start], index) => value >= start ? index : last, 0))
   })
   const backgroundColor = useTransform(progress,
-    [0,.09,.12,.175,.205,.26,.29,.36,.41],
-    ['#fff1da','#fff1da','#bb321d','#bb321d','#ffedcb','#ffedcb','#22533d','#22533d','#1b110d'])
+    [0, .09, .12, .175, .205, .26, .29, .36, .46, .64, .76, .84, .98],
+    ['#fff1da', '#fff1da', '#a82c1c', '#a82c1c', '#ffedcb', '#ffedcb', '#22533d', '#22533d',
+      '#25120c', '#25120c', '#57362a', '#57362a', '#24140f'])
   const [, label, line, accent] = chapters[reduced ? 6 : step]
 
   return <section className={'kitchen-story' + (reduced ? ' kitchen-reduced' : '')} ref={section} aria-label="From dough to table">

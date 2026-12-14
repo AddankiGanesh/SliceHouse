@@ -14,6 +14,7 @@ type Profile = {
 }
 
 const profiles = {
+  mozzarella: { count: 24, width: 6.2, rings: [8, 17, 26, 35, 39], depth: 1, motion: 'drop' },
   tomato: { count: 10, width: 10.2, rings: [14, 30, 36], depth: 1, motion: 'lay' },
   olives: { count: 22, width: 4.8, rings: [9, 21, 32, 39], depth: 2, motion: 'scatter' },
   mushroom: { count: 12, width: 11, rings: [13, 25, 35], depth: 1, motion: 'lay' },
@@ -105,17 +106,22 @@ export default function ToppingLayer({ topping, reduced, portion = 0 }: { toppin
   const entryClass = reduced ? '' : ready ? ' topping-enter' : ' topping-pending'
   return <motion.div className={'topping-layer' + entryClass} data-ingredient={topping.id} aria-hidden="true"
     style={{ zIndex: profile.depth }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .15 }}>
-    {pieces.map((piece, index) => <img className="topping-piece" key={index} alt=""
+    {pieces.map((piece, index) => {
+      const rotation = topping.id === 'mozzarella' ? portion * 2.39996 : portion ? Math.PI : 0
+      const x = piece.x - 50
+      const y = piece.y - 50
+      return <img className="topping-piece" key={index} alt=""
       src={toppingPhoto(topping.id, index % 3 !== 1)}
       style={{
-        left: (portion ? 100 - piece.x : piece.x) + '%',
-        top: (portion ? 100 - piece.y : piece.y) + '%',
+        left: (50 + x * Math.cos(rotation) - y * Math.sin(rotation)) + '%',
+        top: (50 + x * Math.sin(rotation) + y * Math.cos(rotation)) + '%',
         width: piece.width + '%',
         '--piece-angle': piece.rotation + 'deg',
         '--piece-turn': (piece.rotation + (scattered ? 25 : 12)) + 'deg',
         '--piece-drift': piece.drift * .35 + 'px',
         '--piece-drop': -piece.drop + 'px',
         '--piece-delay': index / pieces.length * (scattered ? .25 : .16) + 's',
-      } as CSSProperties}/>)}
+      } as CSSProperties}/>
+    })}
   </motion.div>
 }

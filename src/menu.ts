@@ -31,7 +31,7 @@ export const toppings = [
 ] as const
 
 export type Topping = (typeof toppings)[number]
-export type SolidTopping = Exclude<Topping, { id: 'mozzarella' | 'cheddar' }>
+export type SolidTopping = Exclude<Topping, { id: 'cheddar' }>
 export type Pizza = (typeof menu)[number]
 export const menuCategories = [
   ['all', 'All items', 'margherita'], ['veg', 'Veg pizzas', 'garden'], ['meat', 'Non-veg pizzas', 'tandoori'],
@@ -75,4 +75,5 @@ export const money = (amount: number) => (Number.isInteger(amount) ? wholeRupees
 export const asset = (name: string) => import.meta.env.BASE_URL + 'images/' + name + '.webp'
 
 export const toppingPhoto = (id: SolidTopping['id'], preferRoasted = true) =>
-  asset('topping-pieces/' + id + (preferRoasted || id === 'gouda' ? '-roasted' : '-baked-variant'))
+  asset('topping-pieces/' + (id === 'mozzarella' ? 'mozzarella-diced'
+    : id + (preferRoasted || id === 'gouda' ? '-roasted' : '-baked-variant')))

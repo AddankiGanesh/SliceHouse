@@ -272,7 +272,6 @@ function Builder({ add }: { add: (line: Line, delta: number) => void }) {
   const price = crusts[crust].price + sizes[size].extra + selected.reduce((total, topping) => total + topping.price, 0)
   const mozzarella = selected.some((topping) => topping.id === 'mozzarella')
   const cheddar = selected.some((topping) => topping.id === 'cheddar')
-  const extraMozzarella = selected.filter((topping) => topping.id === 'mozzarella').length > 1
   const extraCheddar = selected.filter((topping) => topping.id === 'cheddar').length > 1
   const choose = (topping: Topping, delta: number) => setSelected((current) => {
     if (delta > 0) return current.filter((item) => item.id === topping.id).length < 3 ? [...current, topping] : current
@@ -288,21 +287,21 @@ function Builder({ add }: { add: (line: Line, delta: number) => void }) {
   }
   return <section className="builder-section section" id="builder">
     <div className="wrap">
-      <div className="section-heading"><div className="eyebrow"><span/> THE CUSTOMIZER</div><h2>Build your own.</h2><p>Pick your toppings to see how your pizza will look fresh from the oven.</p></div>
+      <div className="section-heading"><div className="eyebrow"><span/> THE CUSTOMIZER</div><h2>Build your own.</h2><p>Pick your toppings and watch your pizza come together.</p></div>
       <div className="builder-grid">
         <div className="builder-preview">
           <div className="preview-top"><span>YOUR PIZZA</span><span>{sizes[size].inches}&#8243; BASE</span></div>
           <div className="build-pie" role="img" aria-label={['Pizza with tomato sauce', ...selected.map((topping) => topping.name)].join(', ')}>
             <img className="pizza-base" src={asset(crusts[crust].image)} alt="" loading="lazy"/>
             <AnimatePresence>
-              {mozzarella && <motion.img key="melted-cheese" className={'melted-cheese' + (extraMozzarella ? ' extra-cheese' : '')}
-                src={asset('melted-cheese')} alt="" initial={reduced ? false : { opacity: 0, scale: .94 }}
-                animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .45, ease: 'easeOut' }}/>}
               {cheddar && <motion.img key="melted-cheddar" className={'melted-cheese cheddar' + (extraCheddar ? ' extra-cheese' : '')}
                 src={asset('melted-cheddar')} alt="" initial={reduced ? false : { opacity: 0, scale: .94 }}
-                animate={{ opacity: mozzarella ? .42 : 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .45, ease: 'easeOut' }}/>}
-              {selected.map((topping, index) => topping.id === 'mozzarella' || topping.id === 'cheddar' ? null :
-                <ToppingLayer key={topping.id + '-' + selected.slice(0, index).filter((item) => item.id === topping.id).length} topping={topping} reduced={reduced} portion={selected.slice(0, index).filter((item) => item.id === topping.id).length}/>)}
+                animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .45, ease: 'easeOut' }}/>}
+              {selected.map((topping, index) => {
+                if (topping.id === 'cheddar') return null
+                const portion = selected.slice(0, index).filter((item) => item.id === topping.id).length
+                return <ToppingLayer key={topping.id + '-' + portion} topping={topping} reduced={reduced} portion={portion}/>
+              })}
             </AnimatePresence>
           </div>
           <div className="preview-bottom"><span aria-live="polite">{selected.length} {selected.length === 1 ? 'topping' : 'toppings'} added</span><button onClick={() => setSelected([])} disabled={!selected.length}>Reset pizza</button></div>
@@ -323,7 +322,7 @@ function Builder({ add }: { add: (line: Line, delta: number) => void }) {
             {shown.map((topping) => {
               const qty = selected.filter((item) => item.id === topping.id).length
               return <div className="topping" key={topping.id}>
-                <img src={topping.id === 'mozzarella' ? asset('melted-cheese') : topping.id === 'cheddar' ? asset('melted-cheddar') : toppingPhoto(topping.id, false)} alt="" loading="lazy"/>
+                <img src={topping.id === 'cheddar' ? asset('melted-cheddar') : toppingPhoto(topping.id, false)} alt="" loading="lazy"/>
                 <span className="topping-text"><strong>{topping.name}</strong><small>+{money(topping.price)} per portion</small></span>
                 <div className="topping-quantity">
                   {qty > 0 && <button aria-label={'Remove ' + topping.name} onClick={() => choose(topping, -1)}><Icon name="minus" size={17}/></button>}

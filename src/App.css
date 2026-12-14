@@ -135,8 +135,16 @@ h1 em { font-style: normal; }
   35% { opacity: 1; }
   100% { opacity: 1; transform: translate3d(0, 0, 0) rotate(var(--piece-angle)) scale(1); }
 }
+.topping-enter[data-ingredient="mozzarella"] .topping-piece { animation: mozzarella-land .38s linear var(--piece-delay) backwards; }
+@keyframes mozzarella-land {
+  0% { opacity: 0; transform: translate(var(--piece-drift), var(--piece-drop)) rotate(var(--piece-turn)); animation-timing-function: cubic-bezier(.55, 0, .85, .6); }
+  22% { opacity: 1; }
+  70% { transform: translateY(0) rotate(var(--piece-angle)); animation-timing-function: ease-out; }
+  83% { transform: translateY(-2px) rotate(var(--piece-angle)); animation-timing-function: ease-in; }
+  100% { transform: translateY(0) rotate(var(--piece-angle)); }
+}
 @media (prefers-reduced-motion: reduce) {
-  .topping-enter .topping-piece { animation: none; }
+  .topping-enter .topping-piece, .topping-enter[data-ingredient="mozzarella"] .topping-piece { animation: none; }
   .topping-pending .topping-piece { opacity: 1; }
 }
 .included-sauce { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .55rem; min-height: 44px; margin-top: 14px; padding: .5rem .65rem; border: 1px solid #f1d7ce; border-radius: 9px; background: #fff6f0; color: var(--dark-red); font-size: .88rem; }

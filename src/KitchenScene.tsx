@@ -2,7 +2,8 @@ import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import { useMotionValueEvent } from 'motion/react'
 import type { MotionValue } from 'motion/react'
-import { CatmullRomCurve3, TubeGeometry, Color, DoubleSide, ExtrudeGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Path, Shape, SRGBColorSpace, Texture, TextureLoader, TorusGeometry, Vector3 } from 'three'
+import { CatmullRomCurve3, TubeGeometry, Color, DoubleSide, ExtrudeGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Path, PlaneGeometry, ShaderMaterial, Shape, ShapeGeometry, SphereGeometry, SRGBColorSpace, Texture, TextureLoader, TorusGeometry, Vector3 } from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { asset } from './menu'
 
 const TAU = Math.PI * 2
@@ -14,9 +15,45 @@ const scrollStep = (value: number, from: number, to: number) => {
 const golden = new Color('#d88334')
 const bakedCrustColor = new Color('#dbab73')
 const raw = new Color('#ffe0ab')
-const soft = new Color('#fff3c4')
-const melted = new Color('#f4ae3d')
+const ovenTint = new Color('#eec092')
+const daylight = new Color('#ffffff')
 const UP = new Vector3(0, 1, 0)
+const steamVertex = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`
+const steamFragment = `
+  varying vec2 vUv;
+  uniform float phase;
+  uniform float density;
+  void main() {
+    float height = vUv.y;
+    float center = .5 + .15 * sin(height * 6.8 + phase)
+      + .055 * sin(height * 18.0 - phase * 1.6);
+    float width = mix(.055, .23, height);
+    float body = 1.0 - smoothstep(width * .12, width, abs(vUv.x - center));
+    float edges = smoothstep(.02, .26, height) * (1.0 - smoothstep(.45, .98, height));
+    float billow = .62 + .38 * sin(height * 16.0 - phase);
+    gl_FragColor = vec4(.98, .94, .88, density * body * edges * billow);
+  }
+`
+const flameFragment = `
+  varying vec2 vUv;
+  uniform float phase;
+  uniform float density;
+  void main() {
+    float h = vUv.y;
+    float center = .5 + .12 * h * sin(phase + h * 8.0) + .08 * h;
+    float taper = .38 * pow(1.0 - h, .85) + .018;
+    float edge = 1.0 - smoothstep(taper * .2, taper, abs(vUv.x - center));
+    float alpha = edge * smoothstep(0.0, .1, h) * (1.0 - smoothstep(.58, 1.0, h));
+    vec3 color = mix(vec3(1.0, .78, .35), vec3(.96, .18, .025), smoothstep(.05, .83, h));
+    gl_FragColor = vec4(color, density * alpha);
+  }
+`
 
 class FoodTextureLoader extends TextureLoader {
   override load(...args: Parameters<TextureLoader['load']>) {
@@ -69,6 +106,20 @@ function makeCrust(arc: number) {
   return geometry
 }
 
+function makeCutFace() {
+  const profile = new Shape()
+  profile.moveTo(0, -.058)
+  profile.bezierCurveTo(.22, -.072, .64, -.063, .86, -.065)
+  profile.bezierCurveTo(1.08, -.076, 1.08, .18, .96, .165)
+  profile.bezierCurveTo(.79, .142, .86, .066, .72, .076)
+  profile.bezierCurveTo(.49, .093, .25, .065, 0, .081)
+  profile.closePath()
+  const geometry = new ShapeGeometry(profile, 20)
+  const uv = geometry.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * .86, .52 + uv.getY(i) * 3)
+  return geometry
+}
+
 const toppings = Array.from({ length: 58 }, (_, index) => {
   const angle = index * 2.39996 % TAU
   const r = .83 * Math.sqrt((index + .5) / 58)
@@ -81,20 +132,31 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
   const sliceCut = useRef<Group>(null)
   const dough = useRef<MeshStandardMaterial>(null)
   const crust = useRef<MeshStandardMaterial>(null)
-  const cheese = useRef<MeshStandardMaterial>(null)
-  const sliceCheese = useRef<MeshStandardMaterial>(null)
   const bakedSurface = useRef<MeshBasicMaterial>(null)
   const bakedSlice = useRef<MeshBasicMaterial>(null)
   const bakedPhoto = useLoader(FoodTextureLoader, asset('garden'))
   const room = useRef<Group>(null)
   const ball = useRef<Mesh>(null)
+  const doughBall = useMemo(() => {
+    const geometry = new SphereGeometry(1, 48, 32)
+    const vertices = geometry.getAttribute('position')
+    for (let i = 0; i < vertices.count; i++) {
+      const x = vertices.getX(i), y = vertices.getY(i), z = vertices.getZ(i)
+      const unevenness = 1 + .024 * Math.sin(x * 8 + y * 6) * Math.cos(z * 7)
+      vertices.setXYZ(i, x * unevenness, y * unevenness, z * unevenness)
+    }
+    geometry.computeVertexNormals()
+    return geometry
+  }, [])
+  const mozzarellaGeometry = useMemo(() => new RoundedBoxGeometry(1, 1, 1, 2, .16), [])
   const swirlMesh = useRef<Mesh>(null)
+  const sauceMaterial = useRef<MeshStandardMaterial>(null)
   const spiral = useMemo(() => new TubeGeometry(new CatmullRomCurve3(
     Array.from({ length: 161 }, (_, i) => {
       const t = i / 160
       return new Vector3(Math.cos(t * TAU * 5) * t * .81, .111, Math.sin(t * TAU * 5) * t * .81)
     })
-  ), 200, .087, 8, false), [])
+  ), 200, .075, 8, false), [])
   const garnish = useLoader(FoodTextureLoader, ['mushroom','olives','pepper','basil'].map(name => asset('topping-pieces/' + name + '-roasted')))
   const saucePhoto = useLoader(FoodTextureLoader, asset('sauced-pizza'))
   const tomato = useMemo(() => {
@@ -120,7 +182,13 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
   const peel = useRef<Group>(null)
   const ovenLight = useRef<import('three').PointLight>(null)
   const steam = useRef<Group>(null)
+  const steamUniforms = useMemo(() => Array.from({ length: 5 }, () => ({
+    phase: { value: 0 }, density: { value: 0 },
+  })), [])
   const flames = useRef<Group>(null)
+  const flameUniforms = useMemo(() => Array.from({ length: 9 }, () => ({
+    phase: { value: 0 }, density: { value: 0 },
+  })), [])
   const crustMaterial = useRef<MeshStandardMaterial>(null)
   const sliceCrustMaterial = useRef<MeshStandardMaterial>(null)
   const materials = useLoader(FoodTextureLoader, asset('kitchen-materials'))
@@ -134,19 +202,24 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
   const ovenGeometry = useMemo(() => makeOven(), [])
   const wholeCrust = useMemo(() => makeCrust(TAU - SLICE), [])
   const sliceCrust = useMemo(() => makeCrust(SLICE), [])
+  const cutFace = useMemo(() => makeCutFace(), [])
   useEffect(() => () => {
     materialMaps.forEach(map => map.dispose())
     ovenGeometry.dispose()
     wholeCrust.dispose()
     sliceCrust.dispose()
+    cutFace.dispose()
     spiral.dispose()
     tomato.dispose()
-  }, [materialMaps, ovenGeometry, wholeCrust, sliceCrust, spiral, tomato])
+    doughBall.dispose()
+    mozzarellaGeometry.dispose()
+  }, [materialMaps, ovenGeometry, wholeCrust, sliceCrust, cutFace, spiral, tomato, doughBall, mozzarellaGeometry])
   const point = useMemo(() => new Vector3(), [])
   const basePoint = useMemo(() => new Vector3(), [])
   const direction = useMemo(() => new Vector3(), [])
   const cut = useRef<Group>(null)
   const strands = useRef<Group>(null)
+  const lastPull = useRef(-1)
   const soda = useRef<Group>(null)
   const bubbles = useRef<Group>(null)
   const bottle = useRef<Group>(null)
@@ -156,10 +229,32 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
   const chocolate = useRef<Mesh>(null)
   const spoon = useRef<Group>(null)
   const invalidate = useThree(state => state.invalidate)
+  const canvas = useThree(state => state.gl.domElement)
   useMotionValueEvent(progress, 'change', invalidate)
+  useEffect(() => {
+    let timer: number | undefined
+    const observer = new IntersectionObserver(([entry]) => {
+      window.clearInterval(timer)
+      if (entry.isIntersecting) {
+        timer = window.setInterval(() => {
+          if (progress.get() > .655 && !document.hidden) invalidate()
+        }, 50)
+      }
+    })
+    observer.observe(canvas)
+    return () => {
+      observer.disconnect()
+      window.clearInterval(timer)
+    }
+  }, [canvas, invalidate, progress])
 
-  useFrame(({ camera, size }) => {
+  const shadowProgress = useRef(-1)
+  useFrame(({ camera, size, clock, gl }) => {
     const p = Math.min(1, Math.max(0, progress.get()))
+    if (p !== shadowProgress.current) {
+      gl.shadowMap.needsUpdate = true
+      shadowProgress.current = p
+    }
     const reveal = scrollStep(p, .342, .421)
     if (room.current) {
       room.current.visible = reveal > 0
@@ -170,20 +265,25 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
     const intoOven = scrollStep(p, .43, .55)
     const bake = scrollStep(p, .53, .64)
     const outOfOven = scrollStep(p, .62, .71)
-    const toTable = scrollStep(p, .69, .81)
+    const toTable = scrollStep(p, .69, .803)
+    const heat = scrollStep(p, .38, .51) * (1 - scrollStep(p, .645, .72))
     const pull = scrollStep(p, .82, .985)
-    const pour = scrollStep(p, .76, .862)
-    const dessert = scrollStep(p, .89, 1)
+    const pour = scrollStep(p, .748, .836)
+    const dessert = scrollStep(p, .828, .914)
     const x = -4.5 + 4.5 * toOven + 4.65 * toTable
     const z = .67 - 1.98 * intoOven + 1.98 * outOfOven
-    const y = 1.02 + .235 * scrollStep(p, .335, .39) - .18 * scrollStep(p, .71, .78)
+    const settle = Math.sin(Math.PI * scrollStep(p, .724, .805))
+    const y = 1.02 + .235 * scrollStep(p, .335, .39) - .18 * scrollStep(p, .73, .803) + .065 * settle
     if (ball.current) {
-      ball.current.scale.set(.48 + .48 * knead, .42 * (1 - knead) + .001, .47 + .5 * knead)
-      ball.current.position.y = 1.035 + .246 * (1 - knead)
-      ball.current.visible = knead < 1
+      const press = Math.sin(knead * Math.PI) * .05
+      const height = .36 * (1 - knead) + .075 - press
+      ball.current.scale.set(.49 + .47 * knead + press, height, .45 + .51 * knead)
+      ball.current.position.y = .938 + height
+      ball.current.rotation.y = -.32 + .53 * knead
+      ball.current.visible = knead < .91
     }
     pizza.current?.position.set(x, y, z)
-    if (pizza.current) pizza.current.visible = knead > .055
+    if (pizza.current) pizza.current.visible = knead > .54
     pizza.current?.scale.set(.36 + .64 * knead, 1, .35 + .65 * knead)
     dough.current?.color.copy(raw).lerp(golden, bake)
     if (crustMaterial.current) {
@@ -203,36 +303,40 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
       }
     }
     crust.current?.color.copy(raw).lerp(golden, bake)
-    cheese.current?.color.copy(soft).lerp(melted, bake)
-    sliceCheese.current?.color.copy(soft).lerp(melted, bake)
-
-    if (cheese.current) cheese.current.opacity = bake
-    if (sliceCheese.current) sliceCheese.current.opacity = bake
     if (bakedSurface.current) bakedSurface.current.opacity = bake
     if (bakedSlice.current) bakedSlice.current.opacity = bake
 
-    const swirl = scrollStep(p, .104, .188)
-    if (swirlMesh.current) swirlMesh.current.visible = p < .54
+    const swirl = scrollStep(p, .105, .177)
+    const spread = scrollStep(p, .134, .194)
+    if (swirlMesh.current) {
+      swirlMesh.current.visible = swirl > 0 && spread < 1
+      const material = swirlMesh.current.material as MeshStandardMaterial
+      material.opacity = 1 - spread ** 2
+    }
     spiral.setDrawRange(0, Math.floor(swirl * 200) * 48)
-    const spread = scrollStep(p, .16, .201)
+    if (sauceMaterial.current) sauceMaterial.current.opacity = spread * (1 - bake)
     if (sauce.current) {
-      sauce.current.visible = p < .81 && spread > 0
-      sauce.current.scale.set(spread, 1, spread)
+      sauce.current.visible = bake < 1 && spread > 0
+      const radius = .18 + .82 * spread
+      sauce.current.scale.set(radius, 1, radius)
     }
 
     for (const [i, item] of toppings.entries()) {
       const piece = toppingMeshes.current[i]
       if (!piece) continue
       const start = (item.cheese ? .18 : .26) + item.delay * .74
-      const fall = Math.min(1, Math.max(0, (p - start) / .068)) ** 2
-      piece.visible = fall > 0
-      piece.position.y = (.162 + (item.cheese ? 0 : .045)) + 1.65 * (1 - fall)
-      piece.rotation.z = item.angle + (1 - fall) * Math.sin(i) * 2
-      piece.scale.setScalar((.4 + .60 * fall) * (1 - bake))
+      const time = Math.min(1, Math.max(0, (p - start) / .052))
+      const fall = Math.min(1, time / .83) ** 2
+      const rebound = Math.sin(Math.PI * scrollStep(time, .83, 1)) * .028
+      piece.visible = fall > 0 && bake < 1
+      piece.position.y = (item.cheese ? .172 : .199) + 1.06 * (1 - fall) + rebound
+      piece.rotation.z = item.angle + (1 - fall) * Math.sin(i) * 1.8
       if (item.cheese) {
-        piece.scale.x *= 1 + .42 * Math.sin(i * 4) + bake
-        piece.scale.y *= .36 - .30 * bake
-        piece.scale.z *= .86 + .23 * Math.cos(i) + bake
+        const width = .088 + .027 * Math.sin(i * 4)
+        piece.rotation.set(.12 * Math.sin(i) + (1 - fall) * 2.1, item.angle, .16 * Math.cos(i))
+        piece.scale.set(width * (1 + .5 * bake), .069 * (1 - bake) + .003, width * (.82 + .23 * Math.cos(i) + bake * .5))
+      } else {
+        piece.scale.setScalar((.63 + .37 * fall) * (1 - bake))
       }
     }
 
@@ -242,9 +346,10 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
     }
     if (sliceCut.current) sliceCut.current.visible = pull > .002
     if (cut.current) cut.current.visible = pull > .002
-    slice.current?.position.set(.15 * pull, .94 * pull, .23 * pull)
-    slice.current?.rotation.set(-.09 * pull, 0, .12 * pull)
-    if (strands.current && slice.current) {
+    slice.current?.position.set(.17 * pull, .72 * pull, .37 * pull)
+    slice.current?.rotation.set(-.22 * pull, -.12 * pull, .20 * pull)
+    if (strands.current && slice.current && pull !== lastPull.current) {
+      lastPull.current = pull
       slice.current.updateMatrix()
       strands.current.visible = pull > .005
       for (const [i, strand] of strands.current.children.entries()) {
@@ -255,24 +360,31 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
         const edge = angle + (i % 2 ? 1 : -1) * (.09 + .14 * Math.sin(i * 5) ** 2)
         const anchor = r * (.88 + .15 * Math.cos(i * 4))
         const base = basePoint.set(Math.sin(edge) * anchor, .164, Math.cos(edge) * anchor)
+        const snap = i % 4 === 0 ? 0 : scrollStep(pull, .47 + .037 * i, .58 + .037 * i)
+        if (i % 2) base.lerp(tip, .88 * snap)
+        else tip.lerp(base, .88 * snap)
         const length = direction.copy(tip).sub(base).length()
         strand.position.copy(base).lerp(tip, .5)
         strand.quaternion.setFromUnitVectors(UP, direction.normalize())
-        const width = (1.3 + .48 * Math.sin(i * 19)) / Math.sqrt(1 + 5 * length)
+        const width = (1.12 + .43 * Math.sin(i * 19)) / Math.sqrt(1 + 7 * pull)
         strand.scale.set(width, length, width)
         // Viscous cheese narrows in the middle and gathers at both ends.
         const geometry = (strand as Mesh).geometry
         const vertices = geometry.getAttribute('position')
         for (let row = 0; row <= 16; row++) {
           const t = row / 16
-          const taper = .010 + .057 * (2 * t - 1) ** 6 + .005 * Math.cos(i + t * 5)
-          const bend = pull * Math.sin(t * Math.PI) * (.041 * Math.sin(i * 4.8) + .018 * t)
+          const tipBulge = .045 * (1 - t) ** 6 * (1 - (i % 2 ? 0 : snap))
+          const baseBulge = .055 * t ** 6 * (1 - (i % 2 ? snap : 0))
+          const taper = (.008 + tipBulge + baseBulge) * (1 + .17 * Math.cos(i + t * 11))
+          const bend = pull * Math.sin(t * Math.PI) * (.065 * Math.sin(i * 4.8) + .025 * t)
           for (let side = 0; side <= 8; side++) {
             const theta = side * TAU / 8
-            vertices.setXYZ(row * 9 + side, bend + taper * Math.sin(theta), .5 - t, taper * Math.cos(theta))
+            vertices.setXYZ(row * 9 + side, bend + taper * Math.sin(theta), .5 - t,
+              taper * Math.cos(theta) + Math.sin(t * Math.PI) * .04 * Math.cos(i * 3) * pull)
           }
         }
         vertices.needsUpdate = true
+        geometry.computeVertexNormals()
       }
     }
 
@@ -283,13 +395,14 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
       foam.current.position.y = liquidHeight
     }
     if (bottle.current) {
-      const tilt = scrollStep(p, .704, .76)
-      bottle.current.visible = tilt > .04
-      bottle.current.position.set(.20 + .31 * (1 - tilt), 2.08 + .30 * (1 - tilt) + scrollStep(p, .862, .9) * 5, .014)
-      bottle.current.rotation.z = .86 + tilt * .49
+      const tilt = scrollStep(p, .71, .748)
+      const upright = scrollStep(p, .832, .876)
+      bottle.current.position.set(.20 + .31 * (1 - tilt) + .23 * upright, 2.08 + .30 * (1 - tilt) + .78 * upright, .014)
+      bottle.current.rotation.z = .86 + tilt * .49 - 1.65 * upright
+      bottle.current.visible = tilt > .04 && upright < 1
     }
     if (stream.current) {
-      stream.current.visible = p > .76 && p < .862
+      stream.current.visible = p > .748 && p < .836
       const pourTop = 1.99
       stream.current.position.y = (pourTop + liquidHeight) / 2
       stream.current.scale.y = pourTop - liquidHeight
@@ -313,47 +426,53 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
     spoon.current?.rotation.set(.23 + dessert * .27, 0, -.21)
     const travel = scrollStep(p, .28, .48)
     const dining = scrollStep(p, .68, .84)
-    const closeUp = scrollStep(p, .84, .98)
-    const portrait = window.innerWidth <= window.innerHeight
+    const ingredients = scrollStep(p, .075, .19) * (1 - travel)
+    const closeUp = scrollStep(p, .805, .98)
+    const portrait = size.width <= size.height
     const aspect = size.width / size.height
     const distance = portrait ? Math.max(6.45, 3.92 / aspect) : Math.max(4.15, 6.12 / aspect)
-    const elevation = .65 + .29 * knead - .63 * travel + .39 * dining - .22 * closeUp
-    const orbit = -.29 * Math.sin(p * TAU * 1.2) + .46 * dining - .94 * closeUp
-    const radius = distance * (1 - (portrait ? .075 : .15) * closeUp - .09 * intoOven * (1 - outOfOven))
+    const elevation = .64 + .16 * knead + .18 * ingredients - .54 * travel + .39 * dining - .22 * closeUp
+    const orbit = -.24 * Math.sin(p * TAU * 1.2) + .48 * dining - 1.02 * closeUp
+    const radius = distance * (1 - (portrait ? .13 : .27) * closeUp - .11 * heat - .09 * ingredients)
+    const focusY = 1.07 + .38 * closeUp
     camera.position.set(x + Math.sin(orbit) * radius * Math.cos(elevation),
-      1.07 + radius * Math.sin(elevation) + .42 * closeUp, z + Math.cos(orbit) * radius * Math.cos(elevation))
-    camera.lookAt(x + .13 * dining, 1.07 + .42 * closeUp, z)
+      focusY + radius * Math.sin(elevation), z + Math.cos(orbit) * radius * Math.cos(elevation))
+    camera.lookAt(x + .17 * dining, focusY, z + .12 * closeUp)
     if ('isPerspectiveCamera' in camera) {
       camera.projectionMatrix.elements[8] = portrait ? 0 : -.39 + .075 * travel
       camera.projectionMatrix.elements[9] = portrait ? .105 : -.04
     }
-    if (ovenLight.current) ovenLight.current.intensity = 5 + 1.2 * Math.sin(p * 153)
+    if (bakedSurface.current) bakedSurface.current.color.copy(daylight).lerp(ovenTint, heat)
+    if (bakedSlice.current) bakedSlice.current.color.copy(daylight).lerp(ovenTint, heat)
+    if (ovenLight.current) ovenLight.current.intensity = .8 + heat * (9 + 1.7 * Math.sin(p * 132))
     if (flames.current) flames.current.children.forEach((flame, i) => {
-      flame.scale.set(.075, .22 + .11 * Math.sin(p * 135 + i * 2.4), .085)
-      flame.rotation.z = .15 * Math.sin(p * 157 + i * 3)
+      flame.scale.set(.22 + .037 * Math.sin(i), .5 + .31 * heat + .18 * Math.sin(p * 135 + i * 2.4), 1)
+      flame.rotation.z = .12 * Math.sin(p * 157 + i * 3)
+      const uniforms = (flame as Mesh<PlaneGeometry, ShaderMaterial>).material.uniforms
+      uniforms.phase.value = p * 105 + i * 2.4
+      uniforms.density.value = .36 + .53 * heat
     })
     if (steam.current) {
-      steam.current.visible = p > .65
-      steam.current.position.set(x, y + .15, z)
-      steam.current.children.forEach((puff, i) => {
-        const rise = ((p * 2.5 + i * .19) % 1)
-        puff.position.set(Math.sin(i * 3 + p * 8) * .28, .3 + rise * .95, Math.cos(i * 2.4) * .24)
-        puff.scale.setScalar(.08 + rise * .17)
-        const material = (puff as Mesh).material as MeshBasicMaterial
-        material.opacity = .075 * Math.sin(rise * Math.PI)
+      const heatOffPizza = scrollStep(p, .655, .72)
+      steam.current.visible = heatOffPizza > 0
+      steam.current.position.set(x + .08 * pull, y + .15, z + .22 * pull)
+      const time = clock.elapsedTime
+      steam.current.children.forEach((wisp, i) => {
+        const rise = (time / (2.6 + .17 * i) + i / steamUniforms.length) % 1
+        wisp.position.set(-.44 + i * .21 + .16 * rise * Math.sin(i * 2.4), .21 + rise * .84, .06 + Math.cos(i * 2.4) * .31)
+        wisp.scale.set(.27 + rise * .42, .47 + rise * .52, 1)
+        wisp.quaternion.copy(camera.quaternion)
+        const uniforms = (wisp as Mesh<PlaneGeometry, ShaderMaterial>).material.uniforms
+        uniforms.phase.value = time * 2 + i * 3.4
+        uniforms.density.value = (.15 + .18 * pull) * heatOffPizza * Math.sin(rise * Math.PI) ** 1.5
       })
     }
   })
 
   function cutFaces() {
     return [0, SLICE].map(angle => <group key={angle} rotation={[0, angle, 0]}>
-      <mesh position={[0, .014, .51]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[1.02, .21]}/>
-        <meshStandardMaterial map={materialMaps[0]} color="#ffd492" side={DoubleSide}/>
-      </mesh>
-      <mesh position={[0, .134, .43]}>
-        <boxGeometry args={[.006, .06, .86]}/>
-        <meshStandardMaterial color="#ffdf99"/>
+      <mesh geometry={cutFace} rotation={[0, -Math.PI / 2, 0]}>
+        <meshStandardMaterial map={materialMaps[0]} color="#edbc86" side={DoubleSide} roughness={.85}/>
       </mesh>
     </group>)
   }
@@ -363,8 +482,8 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
       if (slice !== raised) return null
       return <mesh key={i} castShadow ref={mesh => { toppingMeshes.current[i] = mesh }} position={[Math.sin(angle) * r, .165, Math.cos(angle) * r]}
         rotation={[cheese ? 0 : -Math.PI / 2, 0, angle]}>
-        {cheese ? <><sphereGeometry args={[.078 + (i % 4) * .01, 14, 8]}/>
-          <meshStandardMaterial color="#fff5d8" roughness={.54}/></> :
+        {cheese ? <><primitive object={mozzarellaGeometry} attach="geometry"/>
+          <meshStandardMaterial color={i % 4 === 1 ? '#f7e8c8' : '#fff8e5'} roughness={.62}/></> :
           <><planeGeometry args={[.29,.29]}/><meshStandardMaterial map={garnish[i % 4]} alphaTest={.42} side={DoubleSide}/></>}
       </mesh>
     })
@@ -392,12 +511,10 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
       <meshStandardMaterial map={materialMaps[2]} color="#bc8c71" roughness={.95}/>
     </mesh>
     <group ref={flames}>
-      {Array.from({ length: 9 }, (_, i) => <group key={i} position={[-.80 + i * .20, 1.15, -2.65]}>
-        <mesh position={[0, .2, 0]}>
-          <sphereGeometry args={[1, 12, 12]}/>
-          <meshStandardMaterial color="#e85b0a" emissive="#fa5b04" emissiveIntensity={1.8} transparent opacity={.75}/>
-        </mesh>
-      </group>)}
+      {flameUniforms.map((uniforms, i) => <mesh key={i} position={[-.83 + i * .20, 1.51, -2.65 + .12 * Math.sin(i * 5)]}>
+        <planeGeometry args={[1, 1]}/>
+        <shaderMaterial vertexShader={steamVertex} fragmentShader={flameFragment} uniforms={uniforms} transparent depthWrite={false}/>
+      </mesh>)}
     </group>
     </group>
     <mesh position={[-4.5,.892,.67]} receiveShadow>
@@ -408,16 +525,17 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
       <bufferGeometry><bufferAttribute attach="attributes-position" args={[flour,3]}/></bufferGeometry>
       <pointsMaterial color="#fff6d9" transparent opacity={.45} size={.009}/>
     </points>
-    <mesh ref={ball} position={[-4.5,1.2,.67]} castShadow>
-      <sphereGeometry args={[1,48,32]}/><meshStandardMaterial map={materialMaps[0]} color="#fff9e6" roughness={.94}/>
+    <mesh ref={ball} geometry={doughBall} position={[-4.5,1.2,.67]} castShadow>
+      <meshStandardMaterial map={materialMaps[0]} color="#fff9e6" roughness={.94}/>
     </mesh>
     <group ref={peel}>
       <mesh><cylinderGeometry args={[1.10, 1.10, .045, 36]}/><meshStandardMaterial color="#bec3c2" metalness={.62} roughness={.32}/></mesh>
       <Block at={[0, 0, 1.49]} size={[.17, .09, 1.55]} color="#977144" map={materialMaps[1]}/>
     </group>
     <group ref={steam}>
-      {Array.from({ length: 8 }, (_, i) => <mesh key={i}>
-        <sphereGeometry args={[1, 12, 10]}/><meshBasicMaterial color="#fcf4e4" transparent opacity={.05} depthWrite={false}/>
+      {steamUniforms.map((uniforms, i) => <mesh key={i}>
+        <planeGeometry args={[1, 1]}/>
+        <shaderMaterial vertexShader={steamVertex} fragmentShader={steamFragment} uniforms={uniforms} transparent depthWrite={false}/>
       </mesh>)}
     </group>
     <group ref={pizza}>
@@ -425,15 +543,13 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
       <mesh geometry={wholeCrust} rotation={[-Math.PI / 2, 0, SLICE - Math.PI / 2]} position={[0, .08, 0]} castShadow>
         <meshStandardMaterial ref={crustMaterial} map={materialMaps[3]} color="#f4c88d" roughness={.88}/>
       </mesh>
-      <mesh ref={swirlMesh} geometry={spiral} scale={[1,.29,1]} position={[0,.079,0]}>
-        <meshStandardMaterial color="#b0220a" roughness={.35}/>
+      <mesh ref={swirlMesh} geometry={spiral} scale={[1,.13,1]} position={[0,.13,0]}>
+        <meshStandardMaterial color="#a82614" roughness={.52} transparent depthWrite={false}/>
       </mesh>
       <group ref={sauce}>
         <mesh position={[0,.139,0]} rotation={[-Math.PI / 2,0,0]}>
-          <circleGeometry args={[.90,80]}/><meshStandardMaterial map={tomato} roughness={.48}/>
+          <circleGeometry args={[.90,80]}/><meshStandardMaterial ref={sauceMaterial} map={tomato} roughness={.57} transparent depthWrite={false}/>
         </mesh>
-        <mesh position={[0, .108, 0]}><cylinderGeometry args={[.89, .89, .024, 56, 1, false, SLICE, TAU - SLICE]}/><meshStandardMaterial color="#bc3920"/></mesh>
-        <mesh position={[0, .135, 0]}><cylinderGeometry args={[.85, .85, .02, 56, 1, false, SLICE, TAU - SLICE]}/><meshStandardMaterial ref={cheese} color="#fff3c4" transparent opacity={0}/></mesh>
       </group>
       <group ref={cut}>{cutFaces()}</group>
       {pizzaToppings(false)}
@@ -446,7 +562,6 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
           <meshStandardMaterial ref={sliceCrustMaterial} map={materialMaps[3]} color="#f4c88d" roughness={.88}/>
         </mesh>
         <mesh castShadow><cylinderGeometry args={[1.02, .99, .19, 12, 1, false, 0, SLICE]}/><meshStandardMaterial ref={crust} map={materialMaps[0]} color="#f4c88d"/></mesh>
-        <mesh position={[0, .134, 0]}><cylinderGeometry args={[.85, .85, .025, 12, 1, false, 0, SLICE]}/><meshStandardMaterial ref={sliceCheese} color="#fff3c4" transparent opacity={0}/></mesh>
         <group ref={sliceCut}>{cutFaces()}</group>
         {pizzaToppings(true)}
         <mesh position={[0, .173, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -457,7 +572,7 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
       <group ref={strands}>
         {Array.from({ length: 13 }, (_, i) => <mesh key={i}>
           <cylinderGeometry args={[.02, .02, 1, 8, 16, true]}/>
-          <meshStandardMaterial color="#fff1ba" roughness={.32}/>
+          <meshPhysicalMaterial color={i % 3 ? '#fff1c6' : '#f4d592'} roughness={.29} clearcoat={.28}/>
         </mesh>)}
       </group>
     </group>
@@ -505,7 +620,7 @@ function Kitchen({ progress }: { progress: MotionValue<number> }) {
 }
 
 export default function KitchenScene({ progress }: { progress: MotionValue<number> }) {
-  return <Canvas frameloop="demand" shadows dpr={[1, 1.5]} camera={{ fov: 43, near: .1, far: 28 }}
+  return <Canvas frameloop="demand" shadows={{ autoUpdate: false }} dpr={[1, 1.5]} camera={{ fov: 43, near: .1, far: 28 }}
     gl={{ antialias: true, alpha: true, powerPreference: 'low-power' }}>
     <Kitchen progress={progress}/>
   </Canvas>
