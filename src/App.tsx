@@ -185,12 +185,28 @@ function Deals({ items, change, openCart }: {
   </div>
 }
 
+const menuCategoryNames = new Map<MenuCategory, string>(menuCategories.map(([key, label]) => [key, label]))
+
+function menuSearchText(value: string) {
+  return value.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+}
+
 function Menu({ items, change, category, selectCategory }: {
   items: Line[]; change: (line: Line, delta: number) => void;
   category: MenuCategory; selectCategory: (category: MenuCategory) => void
 }) {
-  const displayed = fullMenu.filter(item => category === 'all' || item.category === category)
-  const categoryName = menuCategories.find(([key]) => key === category)?.[1]
+  const [query, setQuery] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
+  const search = menuSearchText(query)
+  const terms = search ? search.split(' ') : []
+  const exactCategory = search && menuCategories.find(([key, label]) => key !== 'all' && menuSearchText(label) === search)?.[0]
+  const displayed = fullMenu.filter(item => {
+    if (category !== 'all' && item.category !== category) return false
+    if (exactCategory) return item.category === exactCategory
+    if (!terms.length) return true
+    const text = menuSearchText(`${item.name} ${item.detail} ${menuCategoryNames.get(item.category) ?? ''}`)
+    return terms.every(term => text.includes(term))
+  })
   return <section className="menu-section section" id="menu">
     <div className="wrap">
       <div className="section-heading menu-heading">
@@ -199,11 +215,25 @@ function Menu({ items, change, category, selectCategory }: {
           <span><strong>Build your own</strong><small>From {money(startingBuilderPrice)}</small></span><Icon name="arrow" size={20}/>
         </a>
       </div>
+      <div className="menu-search" role="search" aria-label="Menu">
+        <span aria-hidden="true"><Icon name="search" size={20}/></span>
+        <input ref={searchInput} type="search" aria-label="Search menu" placeholder="Search dishes or categories"
+          value={query} onChange={event => setQuery(event.target.value)}/>
+        {query && <button type="button" aria-label="Clear search" onClick={() => { setQuery(''); searchInput.current?.focus() }}>
+          <Icon name="close" size={18}/>
+        </button>}
+      </div>
       <div className="menu-categories" role="group" aria-label="Menu categories">
         {menuCategories.map(([key, label, image]) => <button key={key} type="button" aria-pressed={category === key}
           onClick={() => selectCategory(key)}><span className="menu-category-photo"><ProductPhoto image={image}/></span>{label}</button>)}
       </div>
-      <p className="menu-results" role="status"><strong>{categoryName}</strong><span>{displayed.length} items</span></p>
+      <p className="menu-results" role="status"><strong>{menuCategoryNames.get(category)}</strong>
+        <span>{displayed.length} {displayed.length === 1 ? 'item' : 'items'}</span>
+      </p>
+      {search && !displayed.length && <div className="menu-no-results">
+        <p>No dishes found for “{query.trim()}”.</p>
+        {category !== 'all' && <button type="button" className="text-button" onClick={() => selectCategory('all')}>Search all categories</button>}
+      </div>}
       <div className="menu-grid">
         {displayed.map(pizza => {
           const qty = items.find((item) => item.id === pizza.id)?.qty ?? 0
@@ -328,17 +358,18 @@ function dismissFirstAddress(accountId: string) {
 }
 
 function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onViewOrders, book, mode, reorderNote,
-  storeId, onStore }: {
+  storeId, onStore, startAtCheckout }: {
   items: Line[]; onClose: () => void; change: (line: Line, delta: number) => void; clear: () => void
   googleEnabled: boolean; googleResult?: string; onViewOrders: () => void;
   book: AddressBook; mode: Fulfillment; reorderNote: string | null; storeId: string; onStore: (id: string) => void
+  startAtCheckout: boolean
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const couponDialog = useRef<HTMLDialogElement>(null)
   const [step, setStep] = useState<'cart' | 'authenticate' | 'onboarding' | 'checkout' | 'success'>(googleResult && googleResult !== 'success' && items.length ? 'authenticate' : 'cart')
   const [newAccount, setNewAccount] = useState<Account>()
-  const [resumeGoogleCheckout] = useState((googleResult === 'success' || reorderNote !== null) && items.length > 0)
-  const [checkoutBusy, setCheckoutBusy] = useState(resumeGoogleCheckout)
+  const [resumeCheckout] = useState((startAtCheckout || googleResult === 'success' || reorderNote !== null) && items.length > 0)
+  const [checkoutBusy, setCheckoutBusy] = useState(resumeCheckout)
   const [checkoutError, setCheckoutError] = useState('')
   const [address, setAddress] = useState<Address>(emptyAddress)
   const [addressErrors, setAddressErrors] = useState<AddressErrors>({})
@@ -402,7 +433,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
   }, [])
 
   useEffect(() => {
-    if (!resumeGoogleCheckout) return
+    if (!resumeCheckout) return
     let active = true
       void currentAccount().then(account => {
         if (active) {
@@ -416,7 +447,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
         if (active) setCheckoutBusy(false)
       })
     return () => { active = false }
-  }, [resumeGoogleCheckout, loadAddresses])
+  }, [resumeCheckout, loadAddresses])
 
   function showAddressErrors(errors: AddressErrors) {
     setAddressErrors(errors)
@@ -1011,11 +1042,14 @@ export default function App() {
     ? window.location.hash.slice(resetLinkPrefix.length) : null)
   const [googleCallback, setGoogleCallback] = useState(googleReturn)
   const [reorderNote, setReorderNote] = useState<string | null>(null)
-  const [cartOpen, setCartOpen] = useState(resetToken === null && googleCallback?.destination === 'checkout')
+  const [cartEntry, setCartEntry] = useState<'cart' | 'checkout' | null>(
+    resetToken === null && googleCallback?.destination === 'checkout' ? 'cart' : null,
+  )
   const [profileOpen, setProfileOpen] = useState(resetToken !== null || googleCallback?.destination === 'profile')
   const [providers, setProviders] = useState({ google: false, mfa: false })
   const count = items.reduce((sum, item) => sum + item.qty, 0)
   const countLabel = count + (count === 1 ? ' item' : ' items')
+  const showCheckoutShortcut = count > 0 && page !== 'home'
   const reduced = useReducedMotion()
 
   useEffect(() => {
@@ -1050,7 +1084,7 @@ export default function App() {
       if (!window.location.hash.startsWith(resetLinkPrefix)) return
       setResetToken(window.location.hash.slice(resetLinkPrefix.length))
       setGoogleCallback(null)
-      setCartOpen(false)
+      setCartEntry(null)
       setLocationOpen(false)
       setProfileOpen(true)
       const cleanUrl = new URL(window.location.href)
@@ -1097,7 +1131,7 @@ export default function App() {
       <button className="account-trigger" type="button" aria-label="Open account" onClick={() => openProfile()}>
         <Icon name="account" size={21}/><span>My account</span>
       </button>
-      <button className="cart-trigger" aria-label={'Open cart, ' + countLabel} onClick={() => setCartOpen(true)}><Icon name="bag" size={21}/><span>Cart</span><motion.span key={count} className="cart-count" initial={reduced ? false : { scale: .68 }} animate={{ scale: 1 }} aria-live="polite">{count}</motion.span></button>
+      <button className="cart-trigger" aria-label={'Open cart, ' + countLabel} onClick={() => setCartEntry('cart')}><Icon name="bag" size={21}/><span>Cart</span><motion.span key={count} className="cart-count" initial={reduced ? false : { scale: .68 }} animate={{ scale: 1 }} aria-live="polite">{count}</motion.span></button>
       </div>
     </div>
       <div className="fulfillment-bar"><div className="wrap fulfillment-inner">
@@ -1114,10 +1148,10 @@ export default function App() {
     </header>
     <main id="main" tabIndex={-1}>
       {page === 'home' ? <KitchenStory/> : page === 'builder' ? <Builder add={change}/> :
-        page === 'deals' ? <Deals items={items} change={change} openCart={() => setCartOpen(true)}/> :
+        page === 'deals' ? <Deals items={items} change={change} openCart={() => setCartEntry('cart')}/> :
         <Menu items={items} change={change} category={menuCategory} selectCategory={selectCategory}/>}
     </main>
-    <footer className="house-footer">
+    <footer className={showCheckoutShortcut ? 'house-footer has-checkout-shortcut' : 'house-footer'}>
       <div className="wrap">
         <div className="house-columns">
           <div><Brand/><p>Vijayawada, Hyderabad, Bengaluru,<br/>Pune &amp; Chennai</p></div>
@@ -1126,13 +1160,20 @@ export default function App() {
           <div><strong>Your visit</strong>
             <button onClick={() => setLocationOpen(true)}>{mode === 'DINE_IN' ? 'Choose restaurant' : 'Delivery address'}</button>
             <button onClick={() => openProfile()}>My account</button>
-            <button onClick={() => setCartOpen(true)}>View cart ({count})</button>
+            <button onClick={() => setCartEntry('cart')}>View cart ({count})</button>
           </div>
         </div>
         <div className="house-base"><span>&copy; {year} Slice House</span>
           <button onClick={() => window.scrollTo({ top: 0 })}>Back to top &uarr;</button></div>
       </div>
     </footer>
+    {showCheckoutShortcut && <button className="checkout-shortcut" type="button" onClick={() => setCartEntry('checkout')}>
+      <span className="checkout-shortcut-icon" aria-hidden="true"><Icon name="bag" size={22}/></span>
+      <span className="checkout-shortcut-summary"><strong>{countLabel}</strong>
+        <span>Subtotal {money(items.reduce((sum, item) => sum + item.price * item.qty, 0))}</span>
+      </span>
+      <span className="checkout-shortcut-action">Checkout <Icon name="arrow" size={18}/></span>
+    </button>}
     {locationOpen && <LocationPicker book={book} mode={mode} onMode={setMode} storeId={storeId} onStore={setStoreId}
       onClose={() => setLocationOpen(false)} onSignIn={() => { setLocationOpen(false); openProfile(true) }}/>}
     {profileOpen && <Profile key={resetToken === null ? 'account' : 'reset'} googleEnabled={providers.google}
@@ -1145,13 +1186,14 @@ export default function App() {
         }
         setReorderNote(skipped.length ? 'Unavailable or unrecognized: ' + skipped.join(', ') + '.' : '')
         setProfileOpen(false)
-        setCartOpen(true)
+        setCartEntry('cart')
       }}
       startOnAddresses={profileAddresses} startOnOrders={profileOrders} onResetDone={() => setResetToken(null)}
       onClose={() => { setResetToken(null); setGoogleCallback(null); setProfileOpen(false) }}/>}
-    {cartOpen && <Cart items={items} googleEnabled={providers.google} googleResult={googleCallback?.result}
+    {cartEntry && <Cart items={items} googleEnabled={providers.google} googleResult={googleCallback?.result}
       book={book} mode={mode} reorderNote={reorderNote} storeId={storeId} onStore={setStoreId}
-      onClose={() => { setReorderNote(null); setGoogleCallback(null); setCartOpen(false) }} change={change} clear={() => setItems([])}
-      onViewOrders={() => { setGoogleCallback(null); setCartOpen(false); setReorderNote(null); openProfile(false, true) }}/>}
+      startAtCheckout={cartEntry === 'checkout'}
+      onClose={() => { setReorderNote(null); setGoogleCallback(null); setCartEntry(null) }} change={change} clear={() => setItems([])}
+      onViewOrders={() => { setGoogleCallback(null); setCartEntry(null); setReorderNote(null); openProfile(false, true) }}/>}
   </>
 }
