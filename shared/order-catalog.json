@@ -34,6 +34,7 @@
     "mini-corn": {"name": "Sweet Corn Mini Pizza", "price": 149, "description": "Personal pizza with sweet corn, bell peppers and mozzarella.", "category": "mini", "dietary": "veg", "tile": 1},
     "garlic-bread": {"name": "Garlic Bread Sticks", "price": 119, "description": "Golden bread sticks brushed with garlic butter and herbs.", "category": "bread", "dietary": "veg", "tile": 2},
     "garlic-dip": {"name": "Creamy Garlic Dip", "price": 35, "description": "One serving of creamy roasted garlic dip.", "category": "dips", "dietary": "veg", "tile": 0, "sheet": "detail"},
+    "ketchup": {"name": "Ketchup", "price": 1, "description": "One serving of tomato ketchup.", "category": "dips", "dietary": "veg", "tile": 1, "sheet": "detail"},
     "tomato-dip": {"name": "Spicy Tomato Dip", "price": 35, "description": "One serving of tangy tomato and chilli dip.", "category": "dips", "dietary": "veg", "tile": 1, "sheet": "detail"},
     "paneer-tacos": {"name": "Smoky Paneer Tacos", "price": 169, "description": "Two soft tacos with spiced paneer, cabbage and peppers.", "category": "tacos", "dietary": "veg", "tile": 4},
     "cheese-parcels": {"name": "Cheese & Pepper Parcels", "price": 129, "description": "Two oven-baked pockets filled with cheese and peppers.", "category": "parcels", "dietary": "veg", "tile": 2, "sheet": "specials"},
