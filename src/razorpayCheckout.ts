@@ -4,12 +4,15 @@ type PaymentResult = {
   razorpay_signature: string
 }
 
+export type RazorpayMode = 'test' | 'live'
+
 export type PaymentInstructions = {
   pendingOrder: string
   keyId: string
   razorpayOrderId: string
   amount: number
   currency: string
+  razorpayMode: RazorpayMode
 }
 
 type CheckoutOptions = {
@@ -66,7 +69,7 @@ export async function payWithRazorpay(order: PaymentInstructions, email: string,
         amount: order.amount,
         currency: order.currency,
         name: 'Slice House',
-        description: 'Test order',
+        description: order.razorpayMode === 'live' ? 'Slice House order' : 'Test order',
         prefill: { email },
         handler: resolve,
         modal: { ondismiss: () => reject(new Error('Checkout closed. Select Pay online again to check or resume this payment.')) },

@@ -83,7 +83,8 @@ export default function OrderHistory({ onBrowse, onReorder }: { onBrowse: () => 
         <div className="order-receipt-body">
           <div className="order-receipt-meta">
             <p className="order-reference">Order {order.orderNumber}</p>
-            <small>{order.payment === 'RAZORPAY' ? 'Razorpay test payment' : order.payment === 'DEMO' ? 'Simulated online payment'
+            <small>{order.payment === 'RAZORPAY' ? (order.razorpayMode === 'live' ? 'Paid online with Razorpay' : 'Razorpay test payment')
+              : order.payment === 'DEMO' ? 'Simulated online payment'
               : order.payment === 'AT_STORE' ? 'Pay at the restaurant' : 'Pay on delivery'}</small>
             {order.destination && <small>
               {order.destination.mode === 'DINE_IN' ? 'Dine-in · ' + order.destination.name : 'Delivery'}<br/>

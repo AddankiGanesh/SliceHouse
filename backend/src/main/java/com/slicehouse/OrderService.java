@@ -34,14 +34,16 @@ class OrderService {
     private final ObjectMapper mapper;
     private final AuthRateLimits limits;
     private final OrderDestination destinations;
+    private final RazorpayGateway gateway;
 
     OrderService(JdbcTemplate database, OrderCatalog catalog, ObjectMapper mapper, AuthRateLimits limits,
-                 OrderDestination destinations) {
+                 OrderDestination destinations, RazorpayGateway gateway) {
         this.database = database;
         this.catalog = catalog;
         this.mapper = mapper;
         this.limits = limits;
         this.destinations = destinations;
+        this.gateway = gateway;
     }
 
     @Transactional
@@ -51,7 +53,7 @@ class OrderService {
         String requestHash = fingerprint(checkout);
         var existing = database.query("""
                 SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise,
-                       coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin
+                       coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin, razorpay_mode
                 FROM customer_order WHERE customer_id = ? AND idempotency_key = ?
                 """, OrderService::summary, customer, key.toString()).stream().findFirst();
         if (existing.isPresent()) {
@@ -73,15 +75,18 @@ class OrderService {
         }
         limits.check("order", Long.toString(customer), 20);
         String orderNumber = UUID.randomUUID().toString();
+        var paymentMode = checkout.payment() == OrderController.Payment.RAZORPAY ? gateway.mode() : null;
         database.update("""
                 INSERT INTO customer_order
                 (order_number, customer_id, idempotency_key, request_hash, placed_at, payment,
-                 recipient_name, phone, street, city, pin, subtotal_paise, tax_paise, total_paise, fulfillment, store_id, coupon, discount_paise, delivery_paise)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 recipient_name, phone, street, city, pin, subtotal_paise, tax_paise, total_paise, fulfillment, store_id,
+                 coupon, discount_paise, delivery_paise, razorpay_mode)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, orderNumber, customer, key.toString(), requestHash, created, checkout.payment().name(),
                 address.name(), address.phone(), address.street(), address.city(),
                 address.pin(), bill.subtotalPaise(), bill.taxPaise(), bill.totalPaise(), destination.mode().name(),
-                destination.storeId(), bill.coupon(), bill.discountPaise(), bill.deliveryPaise());
+                destination.storeId(), bill.coupon(), bill.discountPaise(), bill.deliveryPaise(),
+                paymentMode == null ? null : paymentMode.name());
         Long id = database.queryForObject("SELECT id FROM customer_order WHERE order_number = ?", Long.class, orderNumber);
         var rows = IntStream.range(0, items.size()).mapToObj(index -> {
             Line line = items.get(index);
@@ -93,7 +98,7 @@ class OrderService {
                 """, rows);
         if (checkout.payment() != OrderController.Payment.RAZORPAY) queueConfirmation(id);
 
-        return new Placement(new Receipt(orderNumber, created, checkout.payment().name(), bill.subtotalPaise(),
+        return new Placement(new Receipt(orderNumber, created, checkout.payment().name(), paymentMode, bill.subtotalPaise(),
                 bill.taxPaise(), bill.totalPaise(), bill.coupon(), bill.discountPaise(), bill.deliveryPaise(), items, new FulfillmentDetails(destination.mode().name(), destination.storeId(),
                 address.name(), address.street(), address.city(), address.pin())), false);
     }
@@ -139,10 +144,12 @@ class OrderService {
                     COUNT(CASE WHEN o.coupon = 'BIRTHDAY' AND o.placed_at >= ?
                         AND (o.payment <> 'RAZORPAY' OR o.razorpay_payment_id IS NOT NULL OR ?) THEN 1 END) AS redeemed
                 FROM customer_account a LEFT JOIN customer_order o ON a.id = o.customer_id
+                    AND (o.payment <> 'RAZORPAY' OR o.razorpay_mode = ?)
                 WHERE a.id = ? GROUP BY a.id, a.birthday_md
                 """, (row, index) -> new Eligibility(row.getObject("birthday_md", Integer.class),
                         row.getLong("orders_count"), row.getLong("reserved_first"), row.getLong("redeemed") > 0),
-                today.withDayOfYear(1).atStartOfDay(INDIA).toOffsetDateTime(), reserveCoupons, customer);
+                today.withDayOfYear(1).atStartOfDay(INDIA).toOffsetDateTime(), reserveCoupons,
+                gateway.mode() == RazorpayGateway.Mode.LIVE ? "LIVE" : "TEST", customer);
         var unavailable = new HashMap<String, String>();
         if (status.count() >= 3) unavailable.put("FIRST3", "You’ve already placed three orders.");
         else if (reserveCoupons && status.count() + status.reservedFirst() >= 3)
@@ -195,7 +202,7 @@ class OrderService {
         long customer = customer(email, false);
         var page = database.query("""
                 SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise,
-                       coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin
+                       coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin, razorpay_mode
                 FROM customer_order WHERE customer_id = ? AND id < ?
                   AND (payment <> 'RAZORPAY' OR razorpay_payment_id IS NOT NULL)
                 ORDER BY id DESC LIMIT ?
@@ -247,13 +254,14 @@ class OrderService {
                 SELECT pizza_name, description, quantity, unit_paise, product_id FROM order_line
                 WHERE order_id = ? ORDER BY line_number
                 """, (row, index) -> new Line(row.getString(1), row.getString(2), row.getInt(3), row.getLong(4), row.getString(5)), order.id);
-        return new Receipt(order.number, order.placedAt, order.payment, order.subtotal, order.tax, order.total, order.coupon, order.discount, order.delivery, lines, order.destination);
+        return new Receipt(order.number, order.placedAt, order.payment, order.razorpayMode, order.subtotal, order.tax,
+                order.total, order.coupon, order.discount, order.delivery, lines, order.destination);
     }
 
     Receipt receipt(long id) {
         var order = database.queryForObject("""
                 SELECT id, order_number, request_hash, placed_at, payment, subtotal_paise, tax_paise, total_paise,
-                       coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin
+                       coupon, discount_paise, delivery_paise, fulfillment, store_id, recipient_name, street, city, pin, razorpay_mode
                 FROM customer_order WHERE id = ?
                 """, OrderService::summary, id);
         return receipt(order);
@@ -265,8 +273,10 @@ class OrderService {
     }
 
     private static Summary summary(ResultSet row, int index) throws SQLException {
+        String mode = row.getString("razorpay_mode");
         return new Summary(row.getLong("id"), row.getString("order_number"), row.getString("request_hash"),
                 row.getObject("placed_at", OffsetDateTime.class), row.getString("payment"),
+                mode == null ? null : RazorpayGateway.Mode.valueOf(mode),
                 row.getLong("subtotal_paise"), row.getLong("tax_paise"), row.getLong("total_paise"),
                 row.getString("coupon"), row.getLong("discount_paise"), row.getLong("delivery_paise"),
                 new FulfillmentDetails(row.getString("fulfillment"), row.getString("store_id"),
@@ -283,10 +293,11 @@ class OrderService {
 
     record Line(String name, String description, int quantity, long unitPaise, String productId) {}
     record FulfillmentDetails(String mode, String storeId, String name, String street, String city, String pin) {}
-    record Receipt(String orderNumber, OffsetDateTime placedAt, String payment, long subtotalPaise,
+    record Receipt(String orderNumber, OffsetDateTime placedAt, String payment, RazorpayGateway.Mode razorpayMode, long subtotalPaise,
                    long taxPaise, long totalPaise, String coupon, long discountPaise, long deliveryPaise, List<Line> items, FulfillmentDetails destination) {}
     record History(List<Receipt> orders, Long next) {}
     record Placement(Receipt receipt, boolean replayed) {}
     private record Summary(long id, String number, String requestHash, OffsetDateTime placedAt, String payment,
+                           RazorpayGateway.Mode razorpayMode,
                            long subtotal, long tax, long total, String coupon, long discount, long delivery, FulfillmentDetails destination) {}
 }

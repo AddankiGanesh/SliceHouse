@@ -30,12 +30,14 @@ class RazorpayPayments {
         this.limits = limits;
     }
 
-    boolean enabled() {
-        return gateway.enabled();
+    RazorpayGateway.Mode availableMode() {
+        return gateway.enabled() ? gateway.mode() : null;
     }
 
     Object start(String email, UUID key, OrderController.Checkout checkout) {
         gateway.requireEnabled();
+        var requestedMode = checkout.razorpayMode() == null ? RazorpayGateway.Mode.TEST : checkout.razorpayMode();
+        requireMode(requestedMode);
         limits.check("razorpay-start", email, 50);
         if (checkout.fulfillment() == OrderController.Fulfillment.DINE_IN || checkout.expectedTotalPaise() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Review your delivery total before paying online.");
@@ -44,10 +46,11 @@ class RazorpayPayments {
         String number = placement.receipt().orderNumber();
         var pending = transactions.execute(status -> {
             var order = owned(email, number, true);
+            requireMode(order.mode());
             if (order.gatewayOrder() != null) return order;
             String gatewayOrder = gateway.createOrder(number, order.amount());
             database.update("UPDATE customer_order SET razorpay_order_id = ? WHERE id = ?", gatewayOrder, order.id());
-            return new Pending(order.id(), number, order.amount(), gatewayOrder, null);
+            return new Pending(order.id(), number, order.amount(), gatewayOrder, null, order.mode());
         });
         if (pending.paymentId() != null) return orders.receipt(pending.id());
         if (placement.replayed()) {
@@ -57,14 +60,16 @@ class RazorpayPayments {
             }
             if (payments.stream().anyMatch(payment -> "authorized".equals(payment.status()))) throw awaitingCapture();
         }
-        return new Instructions(pending.number(), gateway.keyId(), pending.gatewayOrder(), pending.amount(), RazorpayGateway.CURRENCY);
+        return new Instructions(pending.number(), gateway.keyId(), pending.gatewayOrder(), pending.amount(),
+                RazorpayGateway.CURRENCY, pending.mode());
     }
 
     OrderService.Receipt check(String email, String number) {
-        gateway.requireEnabled();
         limits.check("razorpay-confirm", email, 80);
         var order = owned(email, number, false);
         if (order.paymentId() != null) return orders.receipt(order.id());
+        gateway.requireEnabled();
+        requireMode(order.mode());
         if (order.gatewayOrder() != null) {
             for (var payment : gateway.orderPayments(order.gatewayOrder())) {
                 if ("captured".equals(payment.status())) return complete(order, payment, null);
@@ -77,6 +82,7 @@ class RazorpayPayments {
         gateway.requireEnabled();
         limits.check("razorpay-confirm", email, 80);
         var order = owned(email, number, false);
+        requireMode(order.mode());
         if (order.gatewayOrder() == null || !order.gatewayOrder().equals(confirmation.orderId())
                 || !RazorpayGateway.paymentId(confirmation.paymentId())
                 || !gateway.checkoutSignature(order.gatewayOrder(), confirmation.paymentId(), confirmation.signature())) {
@@ -100,7 +106,7 @@ class RazorpayPayments {
             String orderId = payment.path("order_id").asText();
             String paymentId = payment.path("id").asText();
             if (!RazorpayGateway.orderId(orderId) || !RazorpayGateway.paymentId(paymentId)) throw invalidEvent();
-            var order = find("razorpay_order_id = ?", orderId);
+            var order = find("razorpay_order_id = ? AND razorpay_mode = ?", orderId, gateway.mode().name());
             if (order.isPresent()) {
                 // Check the current gateway record rather than relying on a possibly delayed snapshot.
                 complete(order.get(), gateway.payment(paymentId), eventId);
@@ -147,10 +153,17 @@ class RazorpayPayments {
 
     private Optional<Pending> find(String condition, Object... values) {
         return database.query("""
-                SELECT id, order_number, total_paise, razorpay_order_id, razorpay_payment_id
+                SELECT id, order_number, total_paise, razorpay_order_id, razorpay_payment_id, razorpay_mode
                 FROM customer_order WHERE payment = 'RAZORPAY' AND
                 """ + condition, (row, index) -> new Pending(row.getLong(1), row.getString(2), row.getLong(3),
-                        row.getString(4), row.getString(5)), values).stream().findFirst();
+                        row.getString(4), row.getString(5), RazorpayGateway.Mode.valueOf(row.getString(6))), values)
+                .stream().findFirst();
+    }
+
+    private void requireMode(RazorpayGateway.Mode mode) {
+        if (mode != gateway.mode()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The Razorpay mode changed. Reopen checkout to review your payment options.");
+        }
     }
 
     private static ResponseStatusException awaitingCapture() {
@@ -161,9 +174,10 @@ class RazorpayPayments {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Razorpay event.");
     }
 
-    record Instructions(String pendingOrder, String keyId, String razorpayOrderId, long amount, String currency) {}
+    record Instructions(String pendingOrder, String keyId, String razorpayOrderId, long amount, String currency,
+                        RazorpayGateway.Mode razorpayMode) {}
     record Confirmation(@JsonProperty("razorpay_order_id") String orderId,
                         @JsonProperty("razorpay_payment_id") String paymentId,
                         @JsonProperty("razorpay_signature") String signature) {}
-    private record Pending(long id, String number, long amount, String gatewayOrder, String paymentId) {}
+    private record Pending(long id, String number, long amount, String gatewayOrder, String paymentId, RazorpayGateway.Mode mode) {}
 }

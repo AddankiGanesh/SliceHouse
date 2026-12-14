@@ -102,6 +102,9 @@ ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS discount_paise BIGINT NOT NU
 ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS delivery_paise BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS razorpay_order_id VARCHAR(64);
 ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS razorpay_payment_id VARCHAR(64);
+ALTER TABLE customer_order ADD COLUMN IF NOT EXISTS razorpay_mode VARCHAR(4);
+ALTER TABLE customer_order ALTER COLUMN razorpay_mode SET DEFAULT 'TEST';
+UPDATE customer_order SET razorpay_mode = 'TEST' WHERE payment = 'RAZORPAY' AND razorpay_mode IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS customer_order_razorpay_order ON customer_order(razorpay_order_id);
 CREATE UNIQUE INDEX IF NOT EXISTS customer_order_razorpay_payment ON customer_order(razorpay_payment_id);
 

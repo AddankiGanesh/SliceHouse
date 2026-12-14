@@ -26,6 +26,7 @@ class RazorpayGateway {
     private final String keyId;
     private final String keySecret;
     private final String webhookSecret;
+    private final Mode mode;
     private final RestClient http;
 
     RazorpayGateway(@Value("${SLICEHOUSE_RAZORPAY_KEY_ID:}") String keyId,
@@ -34,6 +35,8 @@ class RazorpayGateway {
         this.keyId = keyId.strip();
         this.keySecret = keySecret.strip();
         this.webhookSecret = webhookSecret;
+        this.mode = this.keyId.matches("rzp_test_[A-Za-z0-9]+") ? Mode.TEST
+                : this.keyId.matches("rzp_live_[A-Za-z0-9]+") ? Mode.LIVE : null;
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         var requests = new JdkClientHttpRequestFactory(client);
         requests.setReadTimeout(Duration.ofSeconds(8));
@@ -42,7 +45,11 @@ class RazorpayGateway {
     }
 
     boolean enabled() {
-        return keyId.matches("rzp_test_[A-Za-z0-9]+") && !keySecret.isBlank();
+        return mode != null && !keySecret.isBlank();
+    }
+
+    Mode mode() {
+        return mode;
     }
 
     String keyId() {
@@ -50,7 +57,7 @@ class RazorpayGateway {
     }
 
     void requireEnabled() {
-        if (!enabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Online test payments are unavailable.");
+        if (!enabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Online payments are unavailable.");
     }
 
     String createOrder(String receipt, long amount) {
@@ -114,6 +121,10 @@ class RazorpayGateway {
 
     private record GatewayOrder(String id, long amount, String currency, String receipt) {}
     private record PaymentList(List<GatewayPayment> items) {}
+    enum Mode {
+        @JsonProperty("test") TEST,
+        @JsonProperty("live") LIVE
+    }
     record GatewayPayment(String id, @JsonProperty("order_id") String orderId, long amount,
                           String currency, String status, @JsonProperty("amount_refunded") Long amountRefunded) {}
 }

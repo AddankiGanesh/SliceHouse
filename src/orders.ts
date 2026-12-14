@@ -2,7 +2,7 @@ import { csrfHeaders } from './auth'
 import { checkoutProof } from './checkoutDevice'
 import { parseAddressErrors } from './checkoutAddress'
 import { payWithRazorpay } from './razorpayCheckout'
-import type { PaymentInstructions } from './razorpayCheckout'
+import type { PaymentInstructions, RazorpayMode } from './razorpayCheckout'
 import type { Address, AddressErrors } from './checkoutAddress'
 
 type OrderItem = { productId: string | null; name: string; description: string; quantity: number; unitPaise: number }
@@ -19,13 +19,15 @@ export type Quote = Bill & {
   unavailable: Record<string, string>
   birthdayMissing: boolean
   couponError: string | null
-  razorpayTest: boolean
+  razorpayMode?: RazorpayMode | null
+  razorpayTest?: boolean
 }
 
 export type Order = Bill & {
   orderNumber: string
   placedAt: string
   payment: 'DELIVERY' | 'AT_STORE' | 'DEMO' | 'RAZORPAY'
+  razorpayMode?: RazorpayMode | null
   items: OrderItem[]
   destination?: { mode: 'DELIVERY' | 'DINE_IN'; storeId: string | null; name: string; street: string; city: string; pin: string }
 }
@@ -39,6 +41,7 @@ type Checkout = {
   expectedTotalPaise: number
   items: { id: string; quantity: number }[]
   payment: Order['payment']
+  razorpayMode?: RazorpayMode
 } & OrderLocation
 
 export class OrderApiError extends Error {
@@ -87,6 +90,9 @@ export async function submitOrder(checkout: Checkout, accountEmail: string, atte
   const result = await orderResponse<Order | PaymentInstructions>(response)
   let order: Order
   if ('pendingOrder' in result) {
+    if ((result.razorpayMode ?? 'test') !== (checkout.razorpayMode ?? 'test')) {
+      throw new OrderApiError('The Razorpay mode changed. Reopen checkout to review your payment options.', 409)
+    }
     onPendingPayment(result.pendingOrder)
     const confirmation = await payWithRazorpay(result, accountEmail, popup)
     order = await orderResponse<Order>(await fetch('/api/orders/' + encodeURIComponent(result.pendingOrder) + '/confirm-payment', {

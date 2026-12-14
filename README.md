@@ -70,7 +70,7 @@ Spring Boot creates `customer_account` on startup. The `postgres` profile defaul
 
 With the account service running, sign in, add pizzas, and place an order. Checkout shows the saved order number and the backend’s totals. Open your profile and select **Order history** to view receipts.
 
-## Razorpay Test Mode
+## Razorpay checkout
 
 Set `SLICEHOUSE_RAZORPAY_KEY_ID` to the Razorpay Test Mode Key ID that starts with `rzp_test_` and `SLICEHOUSE_RAZORPAY_KEY_SECRET` to the matching Key Secret. On Render, use the backend service's **Environment** page. For local PowerShell testing, set them in the backend terminal before starting Spring Boot.
 
@@ -79,11 +79,22 @@ $env:SLICEHOUSE_RAZORPAY_KEY_ID = Read-Host 'Razorpay Test Mode Key ID'
 $env:SLICEHOUSE_RAZORPAY_KEY_SECRET = [Net.NetworkCredential]::new('', (Read-Host 'Razorpay Key Secret' -AsSecureString)).Password
 ```
 
-In delivery checkout, select **Pay online with Razorpay (test)**. For a simulated UPI payment, use `success@razorpay` or `failure@razorpay` when the test checkout offers UPI ID entry. The gateway is enabled only for test keys. [Razorpay test instructions](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps#2-test-integration)
+In delivery checkout, select **Pay online with Razorpay (test)**. For a simulated UPI payment, use `success@razorpay` or `failure@razorpay` when the test checkout offers UPI ID entry. [Razorpay test instructions](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps#2-test-integration)
 
 For webhook delivery, open **Account & Settings → Webhooks** in Razorpay Test Mode. Add the backend's public HTTPS URL ending in `/api/payments/razorpay/webhook` and select `payment.captured`. Configure the same separate webhook secret in Razorpay and the backend's `SLICEHOUSE_RAZORPAY_WEBHOOK_SECRET` environment variable. Local checkout can verify a payment through the browser callback without a public webhook. Use a deployed HTTPS endpoint to test webhook delivery. [Razorpay webhook configuration](https://razorpay.com/docs/webhooks/setup-edit-payments)
 
 Spring Boot saves the priced order before opening Razorpay. A pending online order stays out of confirmed history and the receipt queue. The backend checks the checkout or webhook signature and queries Razorpay for the payment. Capture must match the stored order ID, amount and INR currency. Payment IDs are unique and concurrent confirmations finalize the order once. **Check last online payment** in the same browser tab can recover an interrupted confirmation.
+
+### Switching a deployment to Live Mode
+
+One build supports both modes. The Key ID prefix selects the mode for new checkouts. A deployment uses one key pair at a time.
+
+1. Deploy this build with the existing test credentials. Confirm a new test checkout and its capture webhook before changing keys.
+2. In Razorpay **Live Mode**, create the `payment.captured` webhook for the deployed HTTPS URL ending in `/api/payments/razorpay/webhook`. Use a different webhook secret from the Test Mode webhook. Finish any pending test checkouts on this deployment before changing credentials.
+3. In the backend service's Render **Environment** settings, replace `SLICEHOUSE_RAZORPAY_KEY_ID` with the `rzp_live_` Key ID, `SLICEHOUSE_RAZORPAY_KEY_SECRET` with its matching live secret, and `SLICEHOUSE_RAZORPAY_WEBHOOK_SECRET` with the live webhook secret. Apply the three values in the same deploy.
+4. Verify a controlled live payment and its capture webhook, then confirm the order and receipt in Slice House. Keep the test credentials in local or staging environments. [Razorpay go-live checklist](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps#3-go-live-checklist)
+
+Each order keeps the mode in which it started. Previously recorded Razorpay orders are labeled as test payments. To investigate an unfinished payment after swapping keys, use the original Razorpay mode in the dashboard.
 
 Spring Boot prices orders from `shared/order-catalog.json`, which also supplies the storefront prices. Creating orders uses the existing session cookie and CSRF header. The backend associates orders with the signed-in account and uses an idempotency key to handle retries. The delivery address stays in the order record.
 

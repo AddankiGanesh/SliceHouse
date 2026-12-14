@@ -1,6 +1,7 @@
 package com.slicehouse;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -107,17 +108,21 @@ class OrderController {
                     @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 40) String storeId,
                     @JsonInclude(JsonInclude.Include.NON_NULL) UUID savedAddressId,
                     @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 24) String coupon,
-                    @JsonInclude(JsonInclude.Include.NON_NULL) Long expectedTotalPaise) {}
+                    @JsonInclude(JsonInclude.Include.NON_NULL) Long expectedTotalPaise,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) RazorpayGateway.Mode razorpayMode) {}
 
     record Quote(@NotNull @Size(min = 1, max = 50) List<@NotNull @Valid Item> items,
                  @NotNull Fulfillment fulfillment, @Size(max = 24) String coupon) {}
 
     @PostMapping("/quote")
     CheckoutQuote quote(Authentication user, @Valid @RequestBody Quote request) {
-        return new CheckoutQuote(orders.quote(user.getName(), request), payments.enabled());
+        return new CheckoutQuote(orders.quote(user.getName(), request), payments.availableMode());
     }
 
-    record CheckoutQuote(@JsonUnwrapped OrderService.Pricing pricing, boolean razorpayTest) {}
+    record CheckoutQuote(@JsonUnwrapped OrderService.Pricing pricing, RazorpayGateway.Mode razorpayMode) {
+        @JsonProperty("razorpayTest")
+        boolean isRazorpayTest() { return razorpayMode == RazorpayGateway.Mode.TEST; }
+    }
 
     record Birthday(@Min(1) @Max(12) int month, @Min(1) @Max(31) int day) {}
 

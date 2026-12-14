@@ -94,7 +94,8 @@ class RazorpayPaymentsIntegrationTest {
         confirm(number, OWNER, signature, 200);
         confirm(number, OWNER, signature, 200);
         mvc.perform(get("/api/orders").with(user(OWNER).roles("CUSTOMER")))
-                .andExpect(jsonPath("$.orders[0].orderNumber").value(number));
+                .andExpect(jsonPath("$.orders[0].orderNumber").value(number))
+                .andExpect(jsonPath("$.orders[0].razorpayMode").value("test"));
         assertEquals(1, receiptCount());
     }
 
@@ -140,6 +141,7 @@ class RazorpayPaymentsIntegrationTest {
     private String start() throws Exception {
         var response = mvc.perform(create(UUID.randomUUID()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.razorpayOrderId").value(GATEWAY_ORDER))
+                .andExpect(jsonPath("$.razorpayMode").value("test"))
                 .andExpect(jsonPath("$.amount").value(TOTAL)).andExpect(jsonPath("$.keySecret").doesNotExist())
                 .andReturn().getResponse();
         String number = mapper.readTree(response.getContentAsString()).get("pendingOrder").asText();
@@ -174,7 +176,7 @@ class RazorpayPaymentsIntegrationTest {
         return new RazorpayGateway.GatewayPayment(PAYMENT, GATEWAY_ORDER, amount, currency, status, 0L);
     }
 
-    private static String hmac(String key, String body) throws Exception {
+    static String hmac(String key, String body) throws Exception {
         var mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
         return HexFormat.of().formatHex(mac.doFinal(body.getBytes(StandardCharsets.UTF_8)));

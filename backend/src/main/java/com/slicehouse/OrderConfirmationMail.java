@@ -33,13 +33,14 @@ class OrderConfirmationMail {
         if (sender == null || from.isBlank()) return;
 
         var pending = database.query("""
-                SELECT job.order_id, job.attempts, orders.order_number, orders.total_paise, account.email
+                SELECT job.order_id, job.attempts, orders.order_number, orders.total_paise, account.email,
+                       CASE WHEN orders.payment = 'RAZORPAY' AND orders.razorpay_mode = 'TEST' THEN TRUE ELSE FALSE END
                 FROM order_confirmation job JOIN customer_order orders ON orders.id = job.order_id
                 JOIN customer_account account ON account.id = orders.customer_id
                 WHERE job.sent_at IS NULL AND job.next_attempt_at <= ?
                 ORDER BY job.next_attempt_at, job.order_id LIMIT 10
                 """, (row, index) -> new Confirmation(row.getLong(1), row.getInt(2), row.getString(3),
-                row.getLong(4), row.getString(5)), OffsetDateTime.now());
+                row.getLong(4), row.getString(5), row.getBoolean(6)), OffsetDateTime.now());
         for (var order : pending) {
             OffsetDateTime now = OffsetDateTime.now();
             // The lease allows recovery if this process stops during delivery.
@@ -50,9 +51,10 @@ class OrderConfirmationMail {
             var message = new SimpleMailMessage();
             message.setFrom(from);
             message.setTo(order.email);
-            message.setSubject("Slice House order " + order.number);
+            message.setSubject((order.testPayment ? "Slice House test order " : "Slice House order ") + order.number);
             message.setText("Your Slice House order is confirmed.\n\nOrder number: " + order.number
                     + "\nTotal: INR " + BigDecimal.valueOf(order.totalPaise, 2).toPlainString()
+                    + (order.testPayment ? "\nRazorpay Test Mode. No real money was charged." : "")
                     + "\n\nYou can find your receipt in Order history.");
             try {
                 sender.send(message);
@@ -67,5 +69,5 @@ class OrderConfirmationMail {
         }
     }
 
-    private record Confirmation(long id, int attempts, String number, long totalPaise, String email) {}
+    private record Confirmation(long id, int attempts, String number, long totalPaise, String email, boolean testPayment) {}
 }

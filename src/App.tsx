@@ -387,8 +387,9 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
 
   const choice = addressChoice ?? book.selected?.id ?? 'manual'
   const savedAddress = book.entries?.find(entry => entry.id === choice)
-  const payment = mode === 'DELIVERY' && paymentChoice === 'online' && quote?.razorpayTest
-    ? 'RAZORPAY' : mode === 'DINE_IN' ? 'AT_STORE' : 'DELIVERY'
+  const razorpayMode = quote?.razorpayMode ?? (quote?.razorpayTest ? 'test' : null)
+  const payment = mode === 'DINE_IN' ? 'AT_STORE' : paymentChoice === 'online' ? 'RAZORPAY' : 'DELIVERY'
+  const paymentUnavailable = payment === 'RAZORPAY' && !razorpayMode
   const loadAddresses = book.load
 
   useEffect(() => {
@@ -459,7 +460,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
   }
 
   async function proceed(location?: OrderLocation, label?: string) {
-    if (!items.length || submitting.current || (location && (!quote || checking || !!pricingError))) return
+    if (!items.length || submitting.current || (location && (!quote || checking || !!pricingError || paymentUnavailable))) return
     submitting.current = true
     setCheckoutBusy(true)
     setCheckoutError('')
@@ -482,6 +483,8 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
           ...location,
           coupon: quote.coupon ?? undefined, expectedTotalPaise: quote.totalPaise,
           payment,
+          // Sandbox requests keep their existing idempotency key. Live checkout requires explicit intent.
+          razorpayMode: payment === 'RAZORPAY' && razorpayMode === 'live' ? 'live' : undefined,
         }, account.email, attempt.current, value => { attempt.current = value }, opened => {
           if (opened) dialog.current?.close()
           else dialog.current?.showModal()
@@ -568,7 +571,7 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
       </>}
       {step === 'checkout' && <form className="checkout" noValidate onSubmit={submitCheckout}>
         <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => { apply(''); setQuote(undefined); setStep('cart') }}>Back to cart</button>
-        {payment === 'RAZORPAY' && <p className="demo-note">Razorpay Test Mode. No real money is charged.</p>}
+        {payment === 'RAZORPAY' && razorpayMode === 'test' && <p className="demo-note">Razorpay Test Mode. No real money is charged.</p>}
         <section className="checkout-addons" aria-label="Add something extra">
           <h3>Add something extra</h3>
           <p>Top up your order with a drink or dessert.</p>
@@ -617,7 +620,10 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
         <label className="payment-label">Payment method<select value={payment === 'RAZORPAY' ? 'online' : 'offline'} disabled={checkoutBusy}
           onChange={event => setPaymentChoice(event.target.value)}>
           <option value="offline">{mode === 'DINE_IN' ? 'Pay at the restaurant' : 'Pay on delivery'}</option>
-          {mode === 'DELIVERY' && quote?.razorpayTest && <option value="online">Pay online with Razorpay (test)</option>}
+          {mode === 'DELIVERY' && (razorpayMode || payment === 'RAZORPAY') && <option value="online" disabled={!razorpayMode}>
+            {razorpayMode === 'test' ? 'Pay online with Razorpay (test)' : razorpayMode === 'live'
+              ? 'Pay online with Razorpay' : 'Online payment unavailable'}
+          </option>}
         </select></label>
         {pendingPayment && <button type="button" className="text-button" disabled={checkoutBusy} onClick={() => void recoverPayment()}>
           Check last online payment
@@ -651,11 +657,15 @@ function Cart({ items, onClose, change, clear, googleEnabled, googleResult, onVi
         {quote ? <ReceiptTotals bill={quote} delivery={mode === 'DELIVERY'}/> :
           <Totals subtotal={subtotal} tax={tax} total={total} delivery={mode === 'DELIVERY' ? delivery : undefined}/>}
         {checkoutError && <p className="account-error" role="alert">{checkoutError}</p>}
-        <button className="button primary wide" type="submit" disabled={checkoutBusy || !quote || checking || !!pricingError}>{checkoutBusy ? 'Please wait…' : payment === 'RAZORPAY' ? 'Pay online' : 'Place order'}</button>
+        <button className="button primary wide" type="submit" disabled={checkoutBusy || !quote || checking || !!pricingError || paymentUnavailable}>
+          {checkoutBusy ? 'Please wait…' : payment !== 'RAZORPAY' ? 'Place order'
+            : razorpayMode === 'live' && quote ? 'Pay ' + money(quote.totalPaise / 100) : 'Pay online'}
+        </button>
       </form>}
       {step === 'success' && order && <div className="empty-cart order-success">
         <div className="success-icon"><Icon name="check" size={36}/></div><p role="status">Thanks for ordering!</p>
         <small className="order-reference">Order {order.orderNumber}</small>
+        {order.payment === 'RAZORPAY' && <small>{order.razorpayMode === 'live' ? 'Paid online with Razorpay' : 'Razorpay test payment'}</small>}
         {order.destination && <small>{order.destination.mode === 'DINE_IN' ? 'Dine-in · ' + order.destination.name : 'Delivery'}<br/>{addressLine(order.destination)}</small>}
         <ReceiptTotals bill={order} delivery={order.destination?.mode === 'DELIVERY'}/>
         <button type="button" className="button primary" onClick={onViewOrders}>View my orders</button>
